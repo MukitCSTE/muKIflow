@@ -60,7 +60,7 @@ flowchart TD
   A["git clone your repo<br/>(or use an existing checkout)"] --> B["cd repo && mukiflow-init"]
   B --> C["Copy .mukiflow/ template<br/>hooks, settings, playbook template"]
   C --> D["Hide from git: .git/info/exclude<br/>(team .gitignore untouched)"]
-  D --> E["Link memory:<br/>.mukiflow/memory -> ~/mukiflow-memory/repos/&lt;repo&gt;"]
+  D --> E["Link memory:<br/>.mukiflow/memory -> ~/mukiflow-memory/repos/REPO"]
   E --> F["Write sandbox settings<br/>allowed domains + write paths"]
   F --> G["CLAUDE.local.md imports .mukiflow/AGENTS.md<br/>so your own claude sessions follow the same rules"]
   G --> H{"Large repo?"}
