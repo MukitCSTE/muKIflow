@@ -2,6 +2,7 @@
 
 ## 0.3.0
 
+- Diagrams (`docs/architecture.md`: system, repo connection, ticket fetch, end-to-end sequence, gates, agent step, ship/failure, files, terminal and phone views) and the original design document (`docs/design-doc.md`).
 - Open-source ready: `uninstall.sh` (backs up config, keeps memory, cleans repos), getting-started tutorial, design and patterns guide, publishing guide, acknowledgments, code of conduct, citation file, Dependabot for CI actions.
 
 - Jira Cloud as a full ticket source: JQL pickup (`/rest/api/3/search/jql`), plan and PR comments, gate replies by Jira comment.

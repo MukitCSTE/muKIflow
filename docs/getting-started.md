@@ -51,6 +51,8 @@ TEAMS_WEBHOOK_URL="https://..."
 
 ## 4. Onboard a repo - Gate 0 (5 min)
 
+What happens, step by step: [diagram](architecture.md#2-how-a-repo-gets-connected-gate-0). How tickets reach a repo: [diagram](architecture.md#3-how-tickets-are-fetched).
+
 ```bash
 cd ~/code/webapp
 mukiflow-init

@@ -8,7 +8,6 @@
 Ticket → triage → plan → plan review → **you** → test-first build → independent reviews → **you** → PR → **you** → ship → verify.
 Agents do the work; you make three decisions.
 
-<sub>*KI* is German for AI (*Künstliche Intelligenz*). The commands are lowercase: `mukiflow-run`, `mukiflow-watch`, ...</sub>
 
 [![CI](https://github.com/MukitCSTE/muKIflow/actions/workflows/ci.yml/badge.svg)](https://github.com/MukitCSTE/muKIflow/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -16,7 +15,7 @@ Agents do the work; you make three decisions.
 ![Claude Code](https://img.shields.io/badge/runs%20on-Claude%20Code-d97757.svg)
 ![Tests](https://img.shields.io/badge/e2e%20tests-153%20passing-brightgreen.svg)
 
-[Getting started](docs/getting-started.md) · [Design and patterns](docs/patterns.md) · [Commands](#commands) · [Extend](#extend-it---add-anything-without-forking) · [Uninstall](docs/getting-started.md#uninstall)
+[Getting started](docs/getting-started.md) · [Diagrams](docs/architecture.md) · [Design doc](docs/design-doc.md) · [Patterns](docs/patterns.md) · [Commands](#commands) · [Extend](#extend-it---add-anything-without-forking) · [Uninstall](docs/getting-started.md#uninstall)
 
 </div>
 
@@ -46,6 +45,26 @@ https://github.com/acme/webapp/pull/42        -> approve on GitHub = GATE 3, the
 - **Fits real teams.** Linear and Jira, GitHub, Azure, Terraform, Kubernetes, Slack/Teams, 72 skills for .NET, Python, SRE, MLOps and more.
 - **Yours to extend.** Add roles, reviewers, skills, rules, checks and tools without forking. Uninstall cleanly with one command.
 - **Proven by tests.** `tests/e2e.sh` runs the whole system with stubbed Claude, GitHub, Linear and Jira - try it without any account.
+
+## Why the name: mu**KI**flow
+
+**KI** is German for AI: *Künstliche Intelligenz*. muKIflow is "Mukit's flow" with the KI built in - an AI workflow made in Frankfurt, where the human still decides. Commands are lowercase: `mukiflow-run`, `mukiflow-watch`, ...
+
+## How it works in one picture
+
+```mermaid
+flowchart LR
+  T[Linear / Jira ticket] --> TR[Triage] --> PL[Plan + plan review]
+  PL --> G1{{You: Gate 1}}
+  G1 --> TF[Tests first] --> B[Build in worktree]
+  B --> CK[Checks + independent reviews]
+  CK -->|blockers| B
+  CK --> G2{{You: Gate 2}} --> PR[Pull request]
+  PR --> G3{{You: Gate 3}} --> S[Merge, pipeline, verify]
+  S -->|fails| D[Diagnosis: fix PR or you]
+```
+
+More diagrams - how tickets are fetched, how a repo is connected, the full sequence, the agent sandbox, terminal and phone views: [docs/architecture.md](docs/architecture.md).
 
 ## Built for developers who live in the terminal
 
