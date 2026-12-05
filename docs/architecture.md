@@ -86,7 +86,7 @@ sequenceDiagram
   participant FS as ~/mukiflow/state
   participant R as mukiflow-run
   LD->>W: start (or you run mukiflow-watch --once)
-  W->>TR: my tickets with label "mukiflow", not done<br/>(Linear: assignedIssues; Jira: GET /rest/api/3/search/jql)
+  W->>TR: my tickets with label "mukiflow", not done<br/>(Linear assignedIssues, Jira GET /rest/api/3/search/jql)
   TR-->>W: id, title, priority, team/project key, labels
   W->>W: sort by priority (urgent first)
   loop each ticket, up to MUKI_MAX_PARALLEL
