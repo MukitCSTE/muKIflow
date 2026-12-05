@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# mukiflow-approve: answer a gate for a ticket that runs unattended (mukiflow-watch).
+#   mukiflow-approve                          list tickets waiting for you
+#   mukiflow-approve ENG-123 plan y           approve the plan (Gate 1)
+#   mukiflow-approve ENG-123 plan c "use the existing client"
+#   mukiflow-approve ENG-123 pr y             approve opening the PR (Gate 2)
+#   mukiflow-approve ENG-123 budget y         continue after the 80% usage alarm
+#   mukiflow-approve ENG-123 plan n           stop
+# Same answers work as a Linear comment when MUKI_LINEAR_COMMENTS=1:  /mukiflow plan y
+set -euo pipefail
+MUKI_HOME="${MUKI_HOME:-$HOME/mukiflow}"
+# shellcheck source=../lib/common.sh
+. "$MUKI_HOME/lib/common.sh"
+
+if [ "$#" -eq 0 ]; then
+  found=0
+  for s in "$MUKI_STATE"/*.status; do
+    [ -e "$s" ] || continue
+    st="$(cat "$s")"; t="$(basename "$s" .status)"
+    case "$st" in waiting-*)
+      found=1; repo="$(cat "$MUKI_STATE/$t.repo" 2>/dev/null)"
+      g="${st#waiting-}"
+      echo "$t  waiting at gate '$g'  ($repo)"
+      [ "$g" = plan ] && echo "    plan: $repo/.mukiflow/playbooks/$t.md"
+      [ "$g" = pr ]   && echo "    review: $repo/.mukiflow/runs/$t-review.md"
+      echo "    answer: mukiflow-approve $t $g y | n | c \"what to change\"";;
+    esac
+  done
+  [ "$found" = 1 ] || echo "Nothing is waiting for you."
+  exit 0
+fi
+
+T="${1:?ticket}"; G="${2:?gate: plan, pr or budget}"; D="${3:?decision: y, n or c}"; shift 3
+case "$G" in plan|pr|budget) ;; *) echo "Gate must be plan, pr or budget."; exit 1 ;; esac
+case "$D" in y|n) ;; c) [ "$G" = plan ] || { echo "Changes (c) only at the plan gate."; exit 1; }; D="c $*" ;; *) echo "Decision must be y, n or c."; exit 1 ;; esac
+REPO="$(cat "$MUKI_STATE/$T.repo" 2>/dev/null)" || { echo "Unknown ticket $T."; exit 1; }
+printf '%s\n' "$D" > "$REPO/.mukiflow/runs/$T.$G.decision"
+echo "$T: gate '$G' -> $D"

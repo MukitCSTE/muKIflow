@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# mukiflow-eval: regression test for the workflow itself. Run it after changing a prompt, skill, model or plugin.
+# Replays the planner on past tickets whose approved playbooks you keep as references, and a cheap judge
+# scores each new plan against the reference (0-10). MUKI_EVAL_K=3 runs each ticket 3 times and reports
+# pass@k (a run passes with score >= MUKI_EVAL_PASS, default 7). Results: .mukiflow/runs/evals.jsonl
+#   mukiflow-eval                 tickets listed in .mukiflow/evals.txt (one ID per line)
+#   mukiflow-eval ENG-1 ENG-7     these tickets
+set -euo pipefail
+MUKI_HOME="${MUKI_HOME:-$HOME/mukiflow}"
+# shellcheck source=../lib/common.sh
+. "$MUKI_HOME/lib/common.sh"
+no_api_key
+REPO="$(git rev-parse --show-toplevel 2>/dev/null)" || { echo "Run this inside a git repo."; exit 1; }
+M="$REPO/.mukiflow"; RUNS="$M/runs"; MEM="$(cd "$M/memory" && pwd -P)"
+# shellcheck disable=SC2046
+[ "$#" -gt 0 ] && set -- "$@" || set -- $(grep -v '^#' "$M/evals.txt" 2>/dev/null || true)
+[ "$#" -gt 0 ] || { echo "No tickets. Add approved ticket IDs to $M/evals.txt."; exit 1; }
+E="$RUNS/eval-$(date +%Y%m%d-%H%M%S)"; mkdir -p "$E"
+TICKET_TOOLS="${MUKI_TICKET_TOOLS:-$([ "$MUKI_TICKET_SOURCE" = jira ] && echo mcp__plugin_atlassian_atlassian || echo mcp__linear)}"
+K="${MUKI_EVAL_K:-1}"; PASSMIN="${MUKI_EVAL_PASS:-7}"
+total=0; n=0; anypass=0; tickets=0
+for T in "$@"; do
+  ref="$M/playbooks/$T.md"; [ -f "$ref" ] || { echo "skip $T: no approved playbook"; continue; }
+  tickets=$((tickets + 1)); hit=0
+  how="Read the ticket with the ticket MCP."; tools=",$TICKET_TOOLS"
+  if ticket_snapshot "$T" "$E/$T-ticket.md"; then how="Ticket text: $E/$T-ticket.md."; tools=""; fi
+  for k in $(seq 1 "$K"); do
+    run_agent planner "${MUKI_MODEL_PLAN:-opus}" "${MUKI_MAX_TURNS:-30}" "Read,Glob,Grep,Write$tools" "$REPO" "$E/$T-$k-plan.json" \
+      "Ticket $T. $how Rules: $M/AGENTS.md. Repo memory: $MEM/index.md. Write the playbook to $E/$T-$k.md using the template $M/playbook-template.md. Roles: $(roles_available). Skills: $(skills_available). Change no other file."
+    run_agent judge "${MUKI_MODEL_MEMORY:-haiku}" 5 "Read,Write" "$REPO" "$E/$T-$k-judge.json" \
+      "Compare the new plan $E/$T-$k.md with the human-approved reference $ref. Score 0-10 for: covers the same acceptance criteria, sensible steps, honest risk, no extra scope. Write one line to $E/$T-$k.score: SCORE: <0-10> - <one sentence why>" ""
+    s="$(sed -n 's/^SCORE: *\([0-9]*\).*/\1/p' "$E/$T-$k.score" 2>/dev/null | head -n 1)"; s="${s:-0}"
+    [ "$s" -ge "$PASSMIN" ] && hit=1
+    echo "$T#$k: $s/10  $(cut -d- -f2- "$E/$T-$k.score" 2>/dev/null)"
+    jq -nc --arg t "$T" --argjson s "$s" --argjson k "$k" --arg run "$(basename "$E")" '{time:(now|todate),eval:$run,ticket:$t,try:$k,score:$s}' >> "$RUNS/evals.jsonl"
+    total=$((total + s)); n=$((n + 1))
+  done
+  anypass=$((anypass + hit))
+done
+[ "$n" -gt 0 ] && echo "Average: $((total / n))/10 over $n runs. pass@$K: $anypass/$tickets tickets (history: $RUNS/evals.jsonl)"
+exit 0

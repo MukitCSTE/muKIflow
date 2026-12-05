@@ -1,0 +1,8 @@
+{
+  "name": "mukiflow",
+  "version": "0.3.0",
+  "description": "Human-gated agentic SDLC: ticket -> plan -> test-first build -> independent reviews -> PR -> ship. Skills for engineering, UI, DevOps, security and docs, plus /mukiflow commands.",
+  "author": { "name": "MD Mukit Khan" },
+  "license": "MIT",
+  "keywords": ["agentic-workflow", "sdlc", "devops", "terraform", "code-review", "linear"]
+}

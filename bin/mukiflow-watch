@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# mukiflow-watch: the scheduler. Plain code, no tokens.
+#   - picks up tickets assigned to you with label $MUKI_LABEL (default "mukiflow") from Linear or Jira (MUKI_JQL)
+#   - queues them by priority, maps team / project key -> repo (MUKI_REPOS) or label "repo:<name>"
+#   - runs up to MUKI_MAX_PARALLEL tickets (one per repo by default); agents share MUKI_MAX_AGENTS slots
+#   - ships open PRs (PR watcher, Gate 3, merge, deploy checks)
+#   - pauses on usage limits, honors the kill switch, posts the weekly report on Mondays
+# Usage: mukiflow-watch [--once] | --install | --uninstall | --status
+set -uo pipefail
+MUKI_HOME="${MUKI_HOME:-$HOME/mukiflow}"
+# shellcheck source=../lib/common.sh
+. "$MUKI_HOME/lib/common.sh"
+no_api_key
+PLIST="$HOME/Library/LaunchAgents/dev.mukiflow.watch.plist"
+
+case "${1:-}" in
+  --install)
+    mkdir -p "$(dirname "$PLIST")"
+    cat > "$PLIST" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>dev.mukiflow.watch</string>
+  <key>ProgramArguments</key><array><string>/bin/bash</string><string>-lc</string><string>$MUKI_HOME/bin/mukiflow-watch</string></array>
+  <key>EnvironmentVariables</key><dict><key>PATH</key><string>$PATH</string><key>MUKI_HOME</key><string>$MUKI_HOME</string></dict>
+  <key>RunAtLoad</key><true/><key>KeepAlive</key><true/>
+  <key>StandardOutPath</key><string>$MUKI_STATE/watch.log</string>
+  <key>StandardErrorPath</key><string>$MUKI_STATE/watch.log</string>
+</dict></plist>
+EOF
+    launchctl unload "$PLIST" >/dev/null 2>&1 || true
+    launchctl load "$PLIST" && echo "mukiflow-watch runs in the background (log: $MUKI_STATE/watch.log). Stop: mukiflow-watch --uninstall"
+    exit 0 ;;
+  --uninstall) launchctl unload "$PLIST" >/dev/null 2>&1; rm -f "$PLIST"; echo "Background watcher removed."; exit 0 ;;
+  --status) exec "$MUKI_HOME/bin/mukiflow-status" ;;
+esac
+
+ticket_api_ready || { echo "Set the $MUKI_TICKET_SOURCE API credentials in $MUKI_HOME/config.env (LINEAR_API_KEY, or JIRA_BASE_URL + JIRA_EMAIL + JIRA_API_TOKEN)."; exit 1; }
+LABEL="${MUKI_LABEL:-mukiflow}"
+MAXP="${MUKI_MAX_PARALLEL:-2}"
+
+alive() { local p; p="$(cat "$MUKI_STATE/$1.$2.pid" 2>/dev/null || echo 0)"; [ "$p" != 0 ] && kill -0 "$p" 2>/dev/null; }
+running_count() { local n=0 f; for f in "$MUKI_STATE"/*.run.pid; do [ -e "$f" ] || continue; alive "$(basename "$f" .run.pid)" run && n=$((n+1)); done; echo "$n"; }
+repo_busy() { local f t; for f in "$MUKI_STATE"/*.run.pid; do [ -e "$f" ] || continue; t="$(basename "$f" .run.pid)"
+  alive "$t" run && [ "$(cat "$MUKI_STATE/$t.repo" 2>/dev/null)" = "$1" ] && return 0; done; return 1; }
+
+fetch_issues() { ticket_assigned; }
+
+start_ticket() {  # start_ticket JSON
+  local t team repo lbl
+  t="$(jq -r .identifier <<<"$1")"; team="$(jq -r .team.key <<<"$1")"
+  lbl="$(jq -r '[.labels.nodes[].name | select(startswith("repo:"))][0] // "" | sub("^repo:";"")' <<<"$1")"
+  repo="$(repo_for_team "$team" || true)"
+  [ -n "$lbl" ] && repo="$(for p in ${MUKI_REPOS:-}; do case "${p#*=}" in */"$lbl") echo "${p#*=}";; esac; done | head -n 1)"
+  if [ -z "$repo" ] || [ ! -d "$repo/.git" ]; then
+    [ "$(get_status "$t")" = no-repo ] || { set_status "$t" no-repo; notify "$t: no local repo mapped for team $team. Add it to MUKI_REPOS in config.env."; }
+    return
+  fi
+  [ "${MUKI_ONE_PER_REPO:-1}" = 1 ] && repo_busy "$repo" && return
+  if [ ! -f "$repo/.mukiflow/claude-settings.json" ]; then
+    [ "$(get_status "$t")" = needs-onboarding ] || { set_status "$t" needs-onboarding; notify "$t: $repo is not onboarded yet. Run mukiflow-init there (Gate 0) - ticket stays queued."; }
+    return
+  fi
+  printf '%s\n' "$repo" > "$MUKI_STATE/$t.repo"
+  set_status "$t" queued
+  ( cd "$repo" && MUKI_NONINTERACTIVE=1 nohup "$MUKI_HOME/bin/mukiflow-run" "$t" >> "$MUKI_STATE/$t.log" 2>&1 & echo $! > "$MUKI_STATE/$t.run.pid" )
+  notify "$t picked up: $(jq -r .title <<<"$1")  (repo $(basename "$repo"))"
+}
+
+ship_open_prs() {
+  local s t
+  for s in "$MUKI_STATE"/*.status; do
+    [ -e "$s" ] || continue
+    t="$(basename "$s" .status)"
+    case "$(cat "$s")" in pr-open|deploying) ;; *) continue ;; esac
+    alive "$t" ship && continue
+    ( MUKI_NONINTERACTIVE=1 nohup "$MUKI_HOME/bin/mukiflow-ship" "$t" >> "$MUKI_STATE/$t.log" 2>&1 & echo $! > "$MUKI_STATE/$t.ship.pid" )
+  done
+}
+
+weekly_report() {
+  local week; week="$(date +%G-W%V)"
+  [ "$(date +%u)" = 1 ] || return 0
+  [ -e "$MUKI_STATE/report-$week" ] && return 0
+  touch "$MUKI_STATE/report-$week"
+  "$MUKI_HOME/bin/mukiflow-report" --all --notify >/dev/null 2>&1 || true
+}
+
+echo "$(now) mukiflow-watch started ($MUKI_TICKET_SOURCE, label '$LABEL', max $MAXP tickets, ${MUKI_MAX_AGENTS:-3} agents)"
+while :; do
+  if [ -e "$MUKI_STATE/STOP" ]; then sleep 30; [ "${1:-}" = --once ] && exit 0; continue; fi
+  paused=0; [ "$(cat "$MUKI_STATE/paused-until" 2>/dev/null || echo 0)" -gt "$(date +%s)" ] && paused=1
+  if [ "$paused" = 0 ]; then
+    fetch_issues | while read -r issue; do
+      t="$(jq -r .identifier <<<"$issue")"
+      case "$(get_status "$t")" in new|no-repo|needs-onboarding) ;; *) continue ;; esac
+      [ "$(running_count)" -lt "$MAXP" ] || break
+      start_ticket "$issue"
+    done
+  fi
+  ship_open_prs
+  weekly_report
+  [ "${1:-}" = --once ] && exit 0
+  sleep "${MUKI_POLL_SECONDS:-300}"
+done

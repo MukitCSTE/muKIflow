@@ -1,0 +1,177 @@
+#!/usr/bin/env bash
+# mukiflow-ship: everything after the PR is open
+#   PR watcher (handles new review comments) -> GATE 3 = PR approved on GitHub + checks green
+#   -> merge (MUKI_AUTO_MERGE=1) -> pipeline watch (prod waits in your GitHub environment approval)
+#   -> health check -> smoke test -> done
+#   failure -> diagnosis: simple + MUKI_AUTO_FIX=1 -> fix PR (max MUKI_MAX_FIX) | otherwise -> you (+ revert PR if MUKI_AUTO_REVERT=1)
+# Usage: mukiflow-ship ENG-123
+# Exit: 0 done/closed, 2 failed (diagnosis sent), 3 not ready yet (no approval / checks pending / not merged)
+set -euo pipefail
+
+T="${1:?usage: mukiflow-ship <TICKET-ID>}"
+MUKI_HOME="${MUKI_HOME:-$HOME/mukiflow}"
+# shellcheck source=../lib/common.sh
+. "$MUKI_HOME/lib/common.sh"
+no_api_key; killswitch
+
+REPO="$(cat "$MUKI_STATE/$T.repo" 2>/dev/null)" || { echo "Unknown ticket $T (run mukiflow-run first)."; exit 1; }
+cd "$REPO"
+NAME="$(basename "$REPO")"
+M="$REPO/.mukiflow"; RUNS="$M/runs"; MEM="$(cd "$M/memory" && pwd -P)"
+PLAN="$M/playbooks/$T.md"
+BR="mukiflow/$T"
+WT="$MUKI_WORKTREES/$NAME/$T"
+ORIG="${T%-fix*}"
+once() { [ -e "$MUKI_STATE/$T.said-$1" ] && return 1; touch "$MUKI_STATE/$T.said-$1"; }
+pr_json() { gh pr view "$BR" --json number,url,state,reviewDecision,mergeCommit,baseRefName 2>/dev/null; }
+
+PR="$(pr_json)" || { echo "No PR for $BR."; exit 1; }
+STATE="$(jq -r .state <<<"$PR")"; URL="$(jq -r .url <<<"$PR")"; NUM="$(jq -r .number <<<"$PR")"
+
+# ------------------------------------------------------------ PR watcher: new human review comments
+if [ "$STATE" = OPEN ] && [ -d "$WT" ]; then
+  since="$(cat "$MUKI_STATE/$T.comments-seen" 2>/dev/null || echo 1970-01-01T00:00:00Z)"
+  me="$(gh api user -q .login 2>/dev/null || echo "")"
+  comments="$( { gh api "repos/{owner}/{repo}/pulls/$NUM/comments" 2>/dev/null || echo '[]'; } | jq -c --arg s "$since" --arg me "$me" \
+      '[.[] | select(.created_at > $s and .user.login != $me) | {who:.user.login, file:.path, line:.line, text:.body, at:.created_at}]')"
+  reviews="$( { gh api "repos/{owner}/{repo}/pulls/$NUM/reviews" 2>/dev/null || echo '[]'; } | jq -c --arg s "$since" --arg me "$me" \
+      '[.[] | select((.submitted_at // "") > $s and .user.login != $me and (.body // "") != "") | {who:.user.login, text:.body, at:.submitted_at}]')"
+  if [ "$(jq -n --argjson a "$comments" --argjson b "$reviews" '($a|length)+($b|length)')" -gt 0 ]; then
+    say "PR watcher: new review comments on $URL"
+    jq -n --argjson a "$comments" --argjson b "$reviews" '$a + $b' > "$RUNS/$T-pr-comments.json"
+    run_agent pr-watcher "${MUKI_MODEL_BUILD:-sonnet}" "${MUKI_MAX_TURNS:-30}" "Read,Edit,Write,Glob,Grep,Bash" "$WT" "$RUNS/$T-prwatch.json" \
+      "Ticket $T. Review comments: $RUNS/$T-pr-comments.json. Rules: $M/AGENTS.md. Run $M/verify.sh after changes. Write your replies to $RUNS/$T-pr-replies.md."
+    if [ -n "$(git -C "$WT" log "origin/$BR..HEAD" --oneline 2>/dev/null)" ]; then git -C "$WT" push -q origin "$BR"; fi
+    [ -s "$RUNS/$T-pr-replies.md" ] && gh pr comment "$NUM" --body-file "$RUNS/$T-pr-replies.md" >/dev/null 2>&1 || true
+    grep -qi 'for the author' "$RUNS/$T-pr-replies.md" 2>/dev/null && notify "$T: some PR comments need you: $URL"
+    note prwatch handled
+  fi
+  now > "$MUKI_STATE/$T.comments-seen"
+fi
+
+# ------------------------------------------------------------ GATE 3: approved on GitHub
+case "$STATE" in
+  CLOSED) set_status "$T" closed; note ship closed; echo "PR closed without merge."; exit 0 ;;
+  OPEN)
+    if [ "$(jq -r .reviewDecision <<<"$PR")" != APPROVED ]; then echo "Waiting for PR approval on GitHub (Gate 3): $URL"; exit 3; fi
+    if ! gh pr checks "$BR" >/dev/null 2>&1; then echo "PR checks not green yet."; exit 3; fi
+    if [ "${MUKI_AUTO_MERGE:-0}" = 1 ]; then
+      say "Gate 3 passed: merging $URL"
+      gh pr merge "$BR" --squash --delete-branch >/dev/null
+      note ship merged
+    else
+      once approved && notify "$T PR is approved and green: merge it when ready ($URL). Set MUKI_AUTO_MERGE=1 to let MUKIFLOW merge."
+      exit 3
+    fi
+    PR="$(pr_json)"
+    ;;
+esac
+[ "$(jq -r .state <<<"$PR")" = MERGED ] || { echo "Not merged yet."; exit 3; }
+SHA="$(jq -r '.mergeCommit.oid // empty' <<<"$PR")"
+set_status "$T" deploying
+
+# ------------------------------------------------------------ pipeline watch (prod approval stays in GitHub environments)
+say "Deploy verifier: watching the pipeline for $SHA"
+waited=0; poll="${MUKI_CI_POLL:-30}"; result=none; runs='[]'
+while [ "$waited" -lt "${MUKI_DEPLOY_TIMEOUT:-3600}" ]; do
+  killswitch
+  runs="$(gh run list --commit "$SHA" --json databaseId,name,status,conclusion 2>/dev/null || echo '[]')"
+  if [ "$(jq 'length' <<<"$runs")" = 0 ]; then
+    [ "$waited" -ge "${MUKI_CI_START_GRACE:-300}" ] && break
+  elif [ "$(jq '[.[] | select(.status == "waiting")] | length' <<<"$runs")" -gt 0 ]; then
+    once prodwait && notify "$T: deploy is waiting for your approval in GitHub (protected environment). $URL"
+  elif [ "$(jq '[.[] | select(.status != "completed")] | length' <<<"$runs")" = 0 ]; then
+    if [ "$(jq '[.[] | select(.conclusion | IN("success","skipped","neutral") | not)] | length' <<<"$runs")" = 0 ]; then result=green; else result=red; fi
+    break
+  fi
+  sleep "$poll"; waited=$((waited + poll))
+done
+[ "$result" = none ] && [ "$waited" -ge "${MUKI_DEPLOY_TIMEOUT:-3600}" ] && result=timeout
+note pipeline "$result"
+echo "Pipeline: $result" >&2
+
+revert_pr() {  # prepares a revert PR for the human; never merges it
+  local rwt="$MUKI_WORKTREES/$NAME/$T-revert" base; base="$(jq -r .baseRefName <<<"$PR")"
+  git fetch -q origin 2>/dev/null || true
+  git worktree add -q -b "mukiflow/$T-revert" "$rwt" "origin/$base" 2>/dev/null || return 0
+  if git -C "$rwt" revert --no-edit "$SHA" >/dev/null 2>&1 || git -C "$rwt" revert --no-edit -m 1 "$SHA" >/dev/null 2>&1; then
+    git -C "$rwt" push -q -u origin "mukiflow/$T-revert"
+    ( cd "$rwt" && gh pr create --head "mukiflow/$T-revert" --base "$base" --title "Revert $T" \
+        --body "MUKIFLOW prepared this revert after a failed release. Review and merge only if you decide to roll back." ) | tail -n 1
+  fi
+}
+fail_with() {  # fail_with LOG WHAT
+  local log="$1" what="$2" diag="$RUNS/$T-diagnosis.md" cls n
+  say "Diagnosis agent: $what"
+  run_agent diagnose "${MUKI_MODEL_BUILD:-sonnet}" "${MUKI_MAX_TURNS:-30}" \
+    "Read,Glob,Grep,Bash(git log:*),Bash(git show:*),Bash(git diff:*),Write" "$REPO" "$RUNS/$T-diagnose.json" \
+    "$what after merging $T (commit $SHA). Failure log: $log. Playbook: $PLAN. Rules: $M/AGENTS.md. Memory: $MEM/index.md. Write the diagnosis to $diag."
+  cls="$( { tail -n 3 "$diag" 2>/dev/null || true; } | sed -n 's/^CLASS: *//p' | tail -n 1)"; [ -n "$cls" ] || cls=big
+  note diagnosis "$cls"
+  ticket_comment "$ORIG" "MUKIFLOW: $what. Diagnosis ($cls):
+
+$(head -n 40 "$diag" 2>/dev/null)"
+  n="$(printf '%s' "$T" | { grep -o -- '-fix' || true; } | wc -l | tr -d ' ')"
+  if [ "$cls" = simple ] && [ "${MUKI_AUTO_FIX:-0}" = 1 ] && [ "$n" -lt "${MUKI_MAX_FIX:-3}" ]; then
+    notify "$ORIG: $what. Simple cause - opening a fix PR (Gate 2 still asks you). Diagnosis: $diag"
+    set_status "$T" fixing
+    MUKI_PLAYBOOK_FROM="$diag" "$MUKI_HOME/bin/mukiflow-run" "$T-fix" || true
+  else
+    set_status "$T" needs-you
+    r=""; [ "${MUKI_AUTO_REVERT:-0}" = 1 ] && r="$(revert_pr || true)"
+    notify "$ORIG: $what. Class: $cls - your call. Diagnosis: $diag${r:+  Revert PR ready: $r}"
+  fi
+  exit 2
+}
+
+if [ "$result" = red ] || [ "$result" = timeout ]; then
+  log="$RUNS/$T-ci.log"; : > "$log"
+  for id in $(jq -r '.[] | select(.conclusion | IN("success","skipped","neutral") | not) | .databaseId' <<<"$runs"); do
+    gh run view "$id" --log-failed 2>/dev/null | tail -n 300 >> "$log" || true
+  done
+  fail_with "$log" "the pipeline failed ($result)"
+fi
+
+# ------------------------------------------------------------ health check (error rate / availability over N minutes)
+if [ -n "${MUKI_HEALTH_URL:-}" ]; then
+  say "Health check: $MUKI_HEALTH_URL for ${MUKI_HEALTH_MINUTES:-15} min"
+  end=$(( $(date +%s) + ${MUKI_HEALTH_MINUTES:-15} * 60 )); bad=0; total=0; : > "$RUNS/$T-health.log"
+  while [ "$(date +%s)" -lt "$end" ]; do
+    code="$(curl -s -o /dev/null -m 10 -w '%{http_code}' "$MUKI_HEALTH_URL" || echo 000)"
+    total=$((total+1)); case "$code" in 2*) ;; *) bad=$((bad+1)) ;; esac
+    echo "$(now) $code" >> "$RUNS/$T-health.log"
+    sleep "${MUKI_HEALTH_POLL:-60}"
+  done
+  note health "$bad/$total"
+  [ $((bad * 100)) -le $((total * ${MUKI_HEALTH_MAX_FAIL_PCT:-5})) ] || fail_with "$RUNS/$T-health.log" "the health check failed ($bad of $total)"
+fi
+if [ -n "${MUKI_MONITOR_CMD:-}" ]; then   # e.g. a script querying Grafana/Datadog/Sentry; exit 0 = normal
+  ( bash -c "$MUKI_MONITOR_CMD" ) > "$RUNS/$T-monitor.log" 2>&1 || fail_with "$RUNS/$T-monitor.log" "the monitoring check failed"
+fi
+
+# ------------------------------------------------------------ smoke test
+if [ -n "${MUKI_SMOKE_CMD:-}" ]; then
+  say "Smoke test: $MUKI_SMOKE_CMD"
+  swt="$MUKI_WORKTREES/$NAME/$T-smoke"; rm -rf "$swt"
+  git fetch -q origin 2>/dev/null || true
+  git worktree add -q --detach "$swt" "$SHA"
+  if ( cd "$swt" && bash -c "$MUKI_SMOKE_CMD" ) > "$RUNS/$T-smoke.log" 2>&1; then note smoke pass
+  else note smoke fail; git worktree remove --force "$swt" >/dev/null 2>&1 || true; fail_with "$RUNS/$T-smoke.log" "the smoke test failed"; fi
+  git worktree remove --force "$swt" >/dev/null 2>&1 || true
+elif [ -n "${MUKI_SMOKE_URL:-}" ]; then
+  say "Smoke test agent on $MUKI_SMOKE_URL"
+  run_agent smoke "${MUKI_MODEL_MEMORY:-haiku}" 20 "mcp__playwright,Write" "$REPO" "$RUNS/$T-smoke.json" \
+    "Smoke test $MUKI_SMOKE_URL after ticket $T. Playbook: $PLAN. Write the report to $RUNS/$T-smoke.md."
+  if tail -n 3 "$RUNS/$T-smoke.md" 2>/dev/null | grep -q 'VERDICT: PASS'; then note smoke pass
+  else note smoke fail; fail_with "$RUNS/$T-smoke.md" "the UI smoke test failed"; fi
+fi
+
+# ------------------------------------------------------------ done
+git worktree remove --force "$WT" >/dev/null 2>&1 || true
+git worktree prune >/dev/null 2>&1 || true
+set_status "$T" "done"
+[ "$ORIG" != "$T" ] && set_status "$ORIG" "done"
+note ship "done"
+notify "$ORIG shipped: merged, pipeline $result. $URL"
+ticket_comment "$ORIG" "MUKIFLOW: merged, pipeline $result, verified. $URL"
+echo "Done." >&2

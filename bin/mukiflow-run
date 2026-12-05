@@ -1,0 +1,256 @@
+#!/usr/bin/env bash
+# mukiflow-run: one ticket through the MUKIFLOW workflow
+#   triage -> plan -> plan review -> GATE 1 -> test-first -> build (single, or parallel groups in worktrees)
+#   -> checks -> reviewer + extra reviewers (security, accessibility, yours) -> fix loop (max 3) -> GATE 2 -> PR -> memory
+# Usage: mukiflow-run ENG-123
+#   Unattended (mukiflow-watch): MUKI_NONINTERACTIVE=1 - gates wait for mukiflow-approve or a Linear comment.
+#   Fix mode (mukiflow-ship):    MUKI_PLAYBOOK_FROM=<file> skips triage, planning and Gate 1.
+set -euo pipefail
+
+T="${1:?usage: mukiflow-run <TICKET-ID>   e.g. mukiflow-run ENG-123}"
+MUKI_HOME="${MUKI_HOME:-$HOME/mukiflow}"
+# shellcheck source=../lib/common.sh
+. "$MUKI_HOME/lib/common.sh"
+no_api_key; killswitch
+
+MODEL_TRIAGE="${MUKI_MODEL_TRIAGE:-haiku}"
+MODEL_PLAN="${MUKI_MODEL_PLAN:-opus}"
+MODEL_BUILD="${MUKI_MODEL_BUILD:-sonnet}"
+MODEL_REVIEW="${MUKI_MODEL_REVIEW:-opus}"
+MODEL_MEMORY="${MUKI_MODEL_MEMORY:-haiku}"
+TURNS="${MUKI_MAX_TURNS:-30}"
+TURNS_BUILD="${MUKI_MAX_TURNS_BUILD:-$TURNS}"
+MAX_FIX="${MUKI_MAX_FIX:-3}"
+DIFF_CAP="${MUKI_DIFF_CAP:-400}"
+case "$MUKI_TICKET_SOURCE" in
+  jira) TICKET_TOOLS="${MUKI_TICKET_TOOLS:-mcp__plugin_atlassian_atlassian}"; SOURCE_NAME="Jira" ;;
+  *)    TICKET_TOOLS="${MUKI_TICKET_TOOLS:-mcp__linear}";                     SOURCE_NAME="Linear" ;;
+esac
+
+REPO="$(git rev-parse --show-toplevel 2>/dev/null)" || { echo "Run this inside a git repo."; exit 1; }
+NAME="$(basename "$REPO")"
+M="$REPO/.mukiflow"
+[ -f "$M/claude-settings.json" ] || { echo "Run mukiflow-init first."; exit 1; }
+MEM="$(cd "$M/memory" && pwd -P)"
+RUNS="$M/runs"
+PLAN="$M/playbooks/$T.md"
+BRIEF="$RUNS/$T-brief.md"
+TICKET_FILE="$RUNS/$T-ticket.md"
+REVIEW="$RUNS/$T-review.md"
+CHECKS="$RUNS/$T-checks.md"
+ART="$RUNS/$T-artifacts"
+WT="$MUKI_WORKTREES/$NAME/$T"
+BR="mukiflow/$T"
+mkdir -p "$ART"
+CATALOG="$RUNS/skills-catalog.md"
+printf '%s\n' "$REPO" > "$MUKI_STATE/$T.repo"
+set_status "$T" running
+[ "${MUKI_NONINTERACTIVE:-0}" = 1 ] || exec 3<"${MUKI_TTY:-/dev/tty}"
+
+stop()     { set_status "$T" "$1"; note "$2" "$1"; echo "$3" >&2; exit "${4:-0}"; }
+escalate() { notify "$T needs you: $1"; ticket_comment "$T" "MUKIFLOW needs a human: $1"; stop escalated escalated "$1" 2; }
+link_graph() { [ -d "$REPO/graphify-out" ] && [ ! -e "$1/graphify-out" ] && ln -s "$REPO/graphify-out" "$1/graphify-out"; return 0; }
+step_lines() { grep -E '^[0-9]+\.' "$PLAN" || true; }
+roles_in_plan() { step_lines | sed -n 's/.*role: *\([a-z0-9-]*\).*/\1/p' | sort -u; }
+specialists() { local r; for r in "$@"; do find_file roles/specialists "$r.md"; done; }
+body_of() { sed '1,/^$/d' "$1"; }          # reviewer files: header lines, blank line, prompt
+header() { sed -n "s/^$2: *//p" "$1" | head -n 1; }
+CTX="Ticket $T. Rules: $M/AGENTS.md. Repo memory: $MEM/index.md. If graphify-out/GRAPH_REPORT.md exists, use it to find code instead of broad searches.${MUKI_PENTEST_TARGETS:+ Authorized security-test targets (staging only): $MUKI_PENTEST_TARGETS.}"
+
+FEATURES="$(jq -nc --arg ponytail "${PONYTAIL_DEFAULT_MODE:-off}" \
+  --argjson graphify "$([ -d "$REPO/graphify-out" ] && echo true || echo false)" \
+  --argjson testfirst "$([ "${MUKI_TEST_FIRST:-1}" = 1 ] && echo true || echo false)" \
+  --arg plan "$MODEL_PLAN" --arg build "$MODEL_BUILD" --arg review "$MODEL_REVIEW" \
+  '{ponytail:$ponytail,graphify:$graphify,test_first:$testfirst,models:{plan:$plan,build:$build,review:$review}}')"
+note start ok "$FEATURES"
+skills_catalog "$CATALOG"
+
+# ============================================================ 1. triage + plan + plan review + GATE 1
+if [ -n "${MUKI_PLAYBOOK_FROM:-}" ]; then
+  cp "$MUKI_PLAYBOOK_FROM" "$PLAN"; note plan from-diagnosis
+else
+  if ticket_snapshot "$T" "$TICKET_FILE"; then
+    TICKET_HOW="Ticket text (snapshot from $SOURCE_NAME): $TICKET_FILE."; TICKET_TOOLS_USED=""
+  else
+    TICKET_HOW="Read the ticket with the $SOURCE_NAME MCP (issue, comments, linked issues)."; TICKET_TOOLS_USED=",$TICKET_TOOLS"
+  fi
+  say "1a. Triage ($MODEL_TRIAGE) reads $T from $SOURCE_NAME"
+  run_agent triage "$MODEL_TRIAGE" "$TURNS" "Read,Glob,Grep,Write$TICKET_TOOLS_USED" "$REPO" "$RUNS/$T-triage.json" \
+    "$CTX $TICKET_HOW Write the brief to $BRIEF."
+  FEEDBACK=""
+  while :; do
+    say "1b. Planner ($MODEL_PLAN)"
+    run_agent planner "$MODEL_PLAN" "$TURNS" \
+      "Read,Glob,Grep,Write,Edit$TICKET_TOOLS_USED,Bash(git log:*),Bash(git show:*),Bash(git ls-files:*)" "$REPO" "$RUNS/$T-plan.json" \
+      "$CTX $TICKET_HOW Triage brief: $BRIEF. Write the playbook to $PLAN using the template $M/playbook-template.md. Roles you may use: $(roles_available). Skill catalog (pick per step by its description): $CATALOG. Change no other file.${FEEDBACK:+ The human asked for these changes to the previous plan: $FEEDBACK}"
+    [ -s "$PLAN" ] || stop failed plan "No playbook written. Check the $SOURCE_NAME API key in config.env (or the MCP: claude -> /mcp)." 1
+
+    say "1c. Plan reviewer ($MODEL_REVIEW) attacks the plan"
+    run_agent plan-review "$MODEL_REVIEW" "$TURNS" "Read,Glob,Grep,Edit,Write" "$REPO" "$RUNS/$T-planreview.json" \
+      "$CTX Review and fix the playbook $PLAN against the ticket brief $BRIEF. Roles available: $(roles_available). Skill catalog: $CATALOG."
+
+    say "GATE 1: your approval of the plan"
+    cat "$PLAN" >&2
+    ticket_comment "$T" "**MUKIFLOW plan**
+
+$(cat "$PLAN")"
+    d="$(gate "$T" plan "$RUNS" "Plan: $(grep -m1 '^# ' "$PLAN" | sed 's/^# *//') ($(grep -m1 -i '^risk:' "$PLAN" || echo 'risk: ?'), $(grep -m1 -i '^mode:' "$PLAN" || echo 'mode: single'))")"
+    case "$d" in
+      y|Y|yes) note gate1 approved; break ;;
+      e|E)     "${EDITOR:-nano}" "$PLAN" <&3 >/dev/tty; note gate1 edited; break ;;
+      c*|C*)   FEEDBACK="${d#?}"; note gate1 changes ;;
+      *)       stop stopped gate1 "Stopped. Plan kept at $PLAN" ;;
+    esac
+  done
+fi
+
+MODE="$(grep -m1 -iE '^mode:' "$PLAN" | awk '{print tolower($2)}' || true)"; [ -n "$MODE" ] || MODE=single
+RISK="$(grep -m1 -iE '^risk:' "$PLAN" | awk '{print tolower($2)}' || true)"; [ -n "$RISK" ] || RISK=medium
+GROUPS_LIST="$(step_lines | sed -n 's/.*group: *\([A-Za-z0-9]*\).*/\1/p' | sort -u | head -n 3 | tr '\n' ' ')"
+[ -n "$GROUPS_LIST" ] || GROUPS_LIST="A"
+[ "$(echo "$GROUPS_LIST" | wc -w | tr -d ' ')" -gt 1 ] || MODE=single
+note execution "$MODE/$RISK/$(echo "$GROUPS_LIST" | wc -w | tr -d ' ')"
+
+# ============================================================ 2. worktrees
+git -C "$REPO" fetch -q origin 2>/dev/null || true
+BASE="$(git -C "$REPO" symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null || git -C "$REPO" rev-parse --abbrev-ref HEAD)"
+add_worktree() {  # add_worktree DIR BRANCH [START]
+  mkdir -p "$(dirname "$1")"
+  [ -d "$1" ] && return 0
+  if git -C "$REPO" show-ref -q --verify "refs/heads/$2"; then git -C "$REPO" worktree add -q "$1" "$2"
+  else git -C "$REPO" worktree add -q -b "$2" "$1" "${3:-$BASE}"; fi
+  link_graph "$1"
+}
+say "2. Isolated worktree: $WT (branch $BR from $BASE)"
+add_worktree "$WT" "$BR"
+
+BUILD_TOOLS="Read,Edit,Write,Glob,Grep,Bash,mcp__playwright"
+BUILD_RULES="$CTX Specialist role files: $MUKI_HOME/roles/specialists. Artifacts folder: $ART. Run $M/verify.sh before you finish. Commit with clear messages (git add and git commit only; never push). End with a handoff note of at most 20 lines."
+
+# ============================================================ 3. test-first
+if [ "${MUKI_TEST_FIRST:-1}" = 1 ] && [ -z "${MUKI_PLAYBOOK_FROM:-}" ]; then
+  say "3a. Test agent ($MODEL_BUILD) writes failing tests first"
+  run_agent tester "$MODEL_BUILD" "$TURNS_BUILD" "$BUILD_TOOLS" "$WT" "$RUNS/$T-tests.json" \
+    "Write failing tests for every acceptance criterion in the playbook $PLAN, in this worktree. Do not implement the feature. $BUILD_RULES"
+  note tests written
+fi
+
+# ============================================================ 4. build
+# shellcheck disable=SC2046
+if [ "$MODE" = parallel ]; then
+  say "3b. Parallel build: groups $GROUPS_LIST"
+  pids=""
+  for g in $GROUPS_LIST; do
+    gwt="$WT-$g"; add_worktree "$gwt" "$BR-$g" "$BR"
+    grole="$(step_lines | { grep -E "group: *$g([^A-Za-z0-9]|$)" || true; } | head -n 1 | sed -n 's/.*role: *\([a-z0-9-]*\).*/\1/p')"
+    run_agent "builder-$g" "$MODEL_BUILD" "$TURNS_BUILD" "$BUILD_TOOLS" "$gwt" "$RUNS/$T-build-$g.json" \
+      "Implement ONLY the steps in group $g of the playbook $PLAN, in this worktree. Other groups are built at the same time by other agents; never touch their files. $BUILD_RULES" \
+      "$(find_file roles builder.md)" $(specialists "$grole") > "$RUNS/$T-build-$g.log" 2>&1 &
+    pids="$pids $!"
+    echo "  group $g -> ${grole:-builder} (pid $!)" >&2
+  done
+  for p in $pids; do wait "$p" || true; done
+  for g in $GROUPS_LIST; do
+    if ! git -C "$WT" merge -q --no-ff -m "Merge MUKIFLOW group $g" "$BR-$g" >/dev/null 2>&1; then
+      git -C "$WT" merge --abort >/dev/null 2>&1 || true
+      escalate "parallel groups conflict while merging group $g. Worktrees: $WT-*"
+    fi
+    git -C "$REPO" worktree remove --force "$WT-$g" >/dev/null 2>&1 || true
+    git -C "$REPO" branch -D "$BR-$g" >/dev/null 2>&1 || true
+  done
+  note build parallel-merged
+else
+  say "3b. Build ($MODEL_BUILD), roles: $(roles_in_plan | tr '\n' ' ')"
+  run_agent builder "$MODEL_BUILD" "$TURNS_BUILD" "$BUILD_TOOLS" "$WT" "$RUNS/$T-build-1.json" \
+    "Implement the playbook $PLAN in this worktree; make the failing tests pass. For each step, follow the specialist guidance for its role. $BUILD_RULES" \
+    "$(find_file roles builder.md)" $(specialists $(roles_in_plan))
+  note build single
+fi
+
+# ============================================================ 5. checks + reviewers (fix loop)
+reviewer_applies() {  # reviewer_applies FILE
+  local files risks
+  files="$(header "$1" applies-files)"; risks="$(header "$1" applies-risk)"
+  [ "${MUKI_REVIEW_ALL:-0}" = 1 ] && return 0
+  [ -n "$risks" ] && echo " $risks " | grep -q " $RISK " && return 0
+  [ -n "$files" ] && git -C "$WT" diff --name-only "$BASE...HEAD" | grep -Eqi -- "$files" && return 0
+  return 1
+}
+PASS=0
+for i in $(seq 1 "$MAX_FIX"); do
+  if [ "$i" -gt 1 ]; then
+    say "4.$i Builder fixes the findings"
+    # shellcheck disable=SC2046
+    run_agent builder "$MODEL_BUILD" "$TURNS_BUILD" "$BUILD_TOOLS" "$WT" "$RUNS/$T-fix-$i.json" \
+      "Fix every blocker and should-fix finding in $RUNS/$T-review*.md for the playbook $PLAN. $BUILD_RULES" \
+      "$(find_file roles builder.md)" $(specialists $(roles_in_plan))
+  fi
+
+  say "4.$i Deterministic checks (no tokens)"
+  ( cd "$WT" && M="$M" "$MUKI_HOME/bin/mukiflow-checks" "$BASE" ) > "$CHECKS" 2>&1 || true
+  grep -E '^### ' "$CHECKS" >&2 || true
+
+  rm -f "$RUNS/$T-review"*.md
+  say "4.$i Reviewer/tester ($MODEL_REVIEW) - separate session"
+  run_agent reviewer "$MODEL_REVIEW" "$TURNS" "Read,Glob,Grep,Bash,Write,mcp__playwright" "$WT" "$RUNS/$T-review-$i.json" \
+    "$CTX Review all changes on this branch against $BASE (git diff $BASE...HEAD) for playbook $PLAN. Run $M/verify.sh. Deterministic check results: $CHECKS. Artifacts: $ART. Do not edit code. Write your findings to $REVIEW. The last line must be exactly VERDICT: PASS or VERDICT: FAIL"
+  ok=1; tail -n 3 "$REVIEW" 2>/dev/null | grep -q 'VERDICT: PASS' || ok=0
+
+  for d in $(ext_dirs roles/reviewers); do
+    for rf in "$d"/*.md; do
+      [ -f "$rf" ] || continue
+      rn="$(basename "$rf" .md)"
+      reviewer_applies "$rf" || continue
+      say "4.$i Extra reviewer: $rn"
+      body_of "$rf" > "$RUNS/.role-$rn.md"
+      run_agent "review-$rn" "$(header "$rf" model | grep . || echo sonnet)" "$TURNS" "Read,Glob,Grep,Bash,Write,mcp__playwright" "$WT" "$RUNS/$T-review-$rn-$i.json" \
+        "$CTX Review all changes on this branch against $BASE (git diff $BASE...HEAD). Scan results: $CHECKS. Write your findings to $RUNS/$T-review-$rn.md. The last line must be exactly VERDICT: PASS or VERDICT: FAIL" \
+        "$RUNS/.role-$rn.md"
+      tail -n 3 "$RUNS/$T-review-$rn.md" 2>/dev/null | grep -q 'VERDICT: PASS' || ok=0
+    done
+  done
+
+  if [ "$ok" = 1 ]; then PASS=1; note review "pass-$i"; break; fi
+  note review "fail-$i"
+done
+[ "$PASS" = 1 ] || escalate "still failing review after $MAX_FIX rounds. Reviews: $RUNS/$T-review*.md  Worktree: $WT"
+
+# ============================================================ 6. GATE 2 + PR
+say "GATE 2: your approval to open the PR"
+git -C "$WT" log --oneline "$BASE..HEAD" >&2
+git -C "$WT" diff --stat "$BASE...HEAD" | tail -n 20 >&2
+LINES="$(git -C "$WT" diff --numstat "$BASE...HEAD" | awk '{a+=$1; d+=$2} END {print a+d+0}')"
+[ "$LINES" -gt "$DIFF_CAP" ] && echo "Warning: $LINES changed lines (cap $DIFF_CAP). Consider splitting." >&2
+sed -n '1,40p' "$REVIEW" >&2
+d="$(gate "$T" pr "$RUNS" "Reviews passed. $LINES changed lines on $BR.")"
+case "$d" in y|Y|yes) note gate2 approved ;; *) stop stopped gate2 "Stopped. Work kept in $WT on $BR" ;; esac
+
+TITLE="$( { grep -m1 '^# ' "$PLAN" || true; } | sed 's/^# *//')"; [ -n "$TITLE" ] || TITLE="$T"
+BODY="$RUNS/$T-pr.md"
+{
+  echo "Ticket: $T"; echo
+  echo "## Plan"; sed -n '1,60p' "$PLAN"; echo
+  for r in "$RUNS/$T-review"*.md; do [ -f "$r" ] && { echo "## $(basename "$r" .md | sed "s/^$T-//")"; sed -n '1,40p' "$r"; echo; }; done
+  echo "## Automated checks"; echo '<details><summary>details</summary>'; echo; echo '```'; sed -n '1,120p' "$CHECKS"; echo '```'; echo '</details>'; echo
+  for a in "$ART"/*; do [ -f "$a" ] && case "$a" in *.txt|*.md) { echo "## Artifact: $(basename "$a")"; echo '```'; sed -n '1,80p' "$a"; echo '```'; echo; } ;; esac; done
+  echo "_Built with MUKIFLOW: plan and PR approved by a human._"
+} > "$BODY"
+
+git -C "$WT" push -q -u origin "$BR"
+DRAFT=""; [ "${MUKI_PR_DRAFT:-0}" = 1 ] && DRAFT="--draft"
+# shellcheck disable=SC2086
+PR_URL="$(cd "$WT" && gh pr create $DRAFT --head "$BR" --base "${BASE#origin/}" --title "$TITLE" --body-file "$BODY" | tail -n 1)"
+printf '%s\n' "$PR_URL" > "$MUKI_STATE/$T.pr"
+set_status "$T" pr-open
+note pr opened
+notify "$T PR opened: $PR_URL - approve it on GitHub (Gate 3)."
+ticket_comment "$T" "MUKIFLOW opened a PR: $PR_URL"
+
+# ============================================================ 7. memory + proposals
+say "7. Memory keeper ($MODEL_MEMORY) saves lessons and proposes skill/rule updates"
+run_agent memory "$MODEL_MEMORY" 10 "Read,Edit,Write" "$REPO" "$RUNS/$T-memory.json" \
+  "Ticket $T is done. Memory index: $MEM/index.md. Proposals file: $MUKI_MEMORY/proposals.md. Playbook: $PLAN. Reviews: $RUNS/$T-review*.md. Update the memory index as your rules say."
+( cd "$MUKI_MEMORY" 2>/dev/null && git rev-parse -q --git-dir >/dev/null 2>&1 \
+    && git add -A . >/dev/null 2>&1 && git commit -qm "memory: $NAME $T" >/dev/null 2>&1 ) || true
+note memory updated
+say "Done: $PR_URL   Next: approve on GitHub (Gate 3), then mukiflow-ship $T (or let mukiflow-watch do it)."

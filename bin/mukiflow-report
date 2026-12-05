@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# mukiflow-report: metrics for you and your manager.
+#   mukiflow-report              this repo
+#   mukiflow-report --all        every repo MUKIFLOW has worked in
+#   mukiflow-report --notify     also post it (Slack / Teams / notify.d) - mukiflow-watch does this every Monday
+# cost_usd is the notional API price Claude Code reports. On a subscription you are not billed per call:
+# read it as a usage meter.
+set -euo pipefail
+MUKI_HOME="${MUKI_HOME:-$HOME/mukiflow}"
+# shellcheck source=../lib/common.sh
+. "$MUKI_HOME/lib/common.sh"
+ALL=0; POST=0
+for a in "$@"; do case "$a" in --all) ALL=1 ;; --notify|--slack) POST=1 ;; esac; done
+
+if [ "$ALL" = 1 ]; then
+  LOGS="$(for r in "$MUKI_STATE"/*.repo; do [ -e "$r" ] && cat "$r"; done | sort -u | while read -r p; do f="$p/.mukiflow/runs/runs.jsonl"; [ -s "$f" ] && echo "$f"; done)"
+  SCOPE="all repos"
+else
+  REPO="$(git rev-parse --show-toplevel 2>/dev/null)" || { echo "Run inside a git repo, or use --all."; exit 1; }
+  LOGS="$REPO/.mukiflow/runs/runs.jsonl"; [ -s "$LOGS" ] || { echo "No runs yet."; exit 0; }
+  SCOPE="$(basename "$REPO")"
+fi
+[ -n "$LOGS" ] || { echo "No runs yet."; exit 0; }
+# shellcheck disable=SC2086
+DATA="$(cat $LOGS)"
+
+OUT="$(jq -rs --arg scope "$SCOPE" '
+  def secs: sub("\\.[0-9]+Z$";"Z") | fromdateiso8601;
+  def pct(a;b): if b == 0 then "n/a" else "\((a * 100 / b) | floor)%" end;
+  def days(s): (s / 86400 * 10 | floor) / 10;
+  . as $all
+  | ($all | map(select(.step))) as $steps
+  | ($all | map(select(.role))) as $sess
+  | ($steps | group_by(.ticket)) as $tickets
+  | ($tickets | map(select(any(.step=="pr")))) as $prs
+  | ($tickets | map(select(any(.step=="ship" and .status=="done")))) as $shipped
+  | ($tickets | map(select(any(.step=="pipeline")))) as $deployed
+  | ($tickets | map(select(any(.step=="diagnosis")))) as $failed
+  | [
+    "MUKIFLOW report: \($scope)",
+    "",
+    "Delivery (DORA)",
+    "  Deployments (shipped tickets):  \($shipped | length)",
+    "  Lead time, start -> PR:         \(if ($prs|length)==0 then "n/a" else "\(days([$prs[] | ((map(select(.step=="pr"))[0].time | secs) - (.[0].time | secs))] | add / length)) days avg" end)",
+    "  Lead time, start -> shipped:    \(if ($shipped|length)==0 then "n/a" else "\(days([$shipped[] | ((map(select(.step=="ship" and .status=="done"))[0].time | secs) - (.[0].time | secs))] | add / length)) days avg" end)",
+    "  Change failure rate:            \(pct($failed|length; $deployed|length))",
+    "",
+    "Quality",
+    "  Tickets started:                \($tickets | length)",
+    "  PRs opened:                     \($prs | length)",
+    "  Plans approved first try:       \(pct([$tickets[] | select(any(.step=="gate1" and .status=="approved") and (any(.status=="changes")|not))] | length; [$tickets[] | select(any(.step=="gate1"))] | length))",
+    "  Review passed first round:      \(pct($steps | map(select(.step=="review" and .status=="pass-1")) | length; $prs | length))",
+    "  Escalations:                    \($steps | map(select(.step=="escalated")) | length)",
+    "  Pipeline green after merge:     \(pct($steps | map(select(.step=="pipeline" and .status=="green")) | length; $deployed | length))",
+    "",
+    "Usage (meter, not a bill)",
+    "  Total:                          $\(($sess | map(.cost_usd // 0) | add // 0) * 100 | round / 100)",
+    "  Per PR:                         \(if ($prs|length)==0 then "n/a" else "$\((($sess | map(.cost_usd // 0) | add // 0) / ($prs|length)) * 100 | round / 100)" end)",
+    "  By role:",
+    ($sess | group_by(.role | sub("-[A-Z0-9]+$";"")) | .[] | "    \(.[0].role | sub("-[A-Z0-9]+$";"")): \(length) sessions, avg \((map(.turns // 0) | add / length) | floor) turns, $\((map(.cost_usd // 0) | add) * 100 | round / 100)"),
+    "",
+    "Features (compare runs with and without)",
+    ($steps | map(select(.step=="start" and .features)) | group_by(.features | "graphify=\(.graphify) ponytail=\(.ponytail) test_first=\(.test_first // false)")[]
+      | . as $g | ($g | map(.ticket)) as $ids
+      | ($sess | map(select(.ticket as $t | $ids | index($t)))) as $s
+      | "  \($g[0].features | "graphify=\(.graphify) ponytail=\(.ponytail) test_first=\(.test_first // false)"): \($ids | length) tickets, usage/ticket $\((($s | map(.cost_usd // 0) | add // 0) / ($ids|length)) * 100 | round / 100), turns/ticket \((($s | map(.turns // 0) | add // 0) / ($ids|length)) | floor)")
+  ] | .[]
+' <<<"$DATA")"
+
+GATES="$(for f in $(dirname $LOGS | sort -u); do cat "$f"/*.gates 2>/dev/null; done | awk '
+  $2=="waiting" {w[$3]=$1} $2=="decided" && w[$3]!="" {cmd="date -u -d " w[$3] " +%s 2>/dev/null || date -u -j -f %Y-%m-%dT%H:%M:%SZ " w[$3] " +%s"; cmd | getline a; close(cmd);
+    cmd="date -u -d " $1 " +%s 2>/dev/null || date -u -j -f %Y-%m-%dT%H:%M:%SZ " $1 " +%s"; cmd | getline b; close(cmd); s+=b-a; n++; w[$3]=""}
+  END { if (n>0) printf "  Your time at gates (wait until decision): %d decisions, avg %d min\n", n, s/n/60 }')"
+PROPOSALS="$(tail -n 5 "$MUKI_MEMORY/proposals.md" 2>/dev/null || true)"
+
+printf '%s\n' "$OUT"
+[ -n "$GATES" ] && printf '\nYou\n%s\n' "$GATES"
+[ -n "$PROPOSALS" ] && printf '\nProposals for the weekly review (%s)\n%s\n' "$MUKI_MEMORY/proposals.md" "$PROPOSALS"
+[ "$POST" = 1 ] && notify "Weekly report
+$OUT"
+exit 0

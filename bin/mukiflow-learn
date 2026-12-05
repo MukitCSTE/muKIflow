@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# mukiflow-learn: turn repeated lessons into reusable skills and rules - with your approval.
+#   mukiflow-learn             draft skills/rules from the proposals list (~/mukiflow-memory/proposals.md)
+#   mukiflow-learn --git N     also mine the last N merged commits of this repo for repeated patterns
+# Drafts land in ~/mukiflow/local/drafts/. Review them, then move a skill into local/skills/<name>/ or a rule
+# into local/rules/ and run setup.sh (or mukiflow-update) to install it. Nothing is installed automatically.
+set -euo pipefail
+MUKI_HOME="${MUKI_HOME:-$HOME/mukiflow}"
+# shellcheck source=../lib/common.sh
+. "$MUKI_HOME/lib/common.sh"
+no_api_key
+GITN=0; [ "${1:-}" = --git ] && GITN="${2:-50}"
+REPO="$(git rev-parse --show-toplevel 2>/dev/null || echo "")"
+RUNS="$MUKI_STATE/learn"; DRAFTS="$MUKI_HOME/local/drafts"
+# shellcheck disable=SC2034  # MEM and T are used by run_agent in lib/common.sh
+MEM="$MUKI_MEMORY"
+# a private .mukiflow for this run: same hooks and guards as tickets
+M="$RUNS/m"; mkdir -p "$M/hooks" "$M/runs" "$DRAFTS"
+cp "$MUKI_HOME/template/.mukiflow/hooks/"*.sh "$M/hooks/"
+cp "$MUKI_HOME/template/.mukiflow/claude-settings.template.json" "$M/"
+write_settings "$M" "${REPO:-$MUKI_HOME}"
+RUNS="$M/runs"
+# shellcheck disable=SC2034
+T="learn"
+HIST=""
+if [ "$GITN" -gt 0 ]; then
+  [ -n "$REPO" ] && git -C "$REPO" log --no-merges -n "$GITN" --format='--- %h %s' --stat > "$RUNS/git-history.txt" 2>/dev/null || true
+  HIST=" Also mine $RUNS/git-history.txt for kinds of change that repeat (3+ times)."
+fi
+run_agent learn "${MUKI_MODEL_PLAN:-opus}" "${MUKI_MAX_TURNS:-30}" "Read,Glob,Grep,Write" "$DRAFTS" "$RUNS/learn.json" \
+  "Read the proposals list $MUKI_MEMORY/proposals.md and the memory indexes under $MUKI_MEMORY/repos/.$HIST Existing skills: $(skills_available). Group the proposals into patterns and give each a confidence: how many tickets and repos show it (the [seen N] counts add up). Draft only patterns seen at least ${MUKI_LEARN_MIN:-2} times. For each such pattern not covered by an existing skill, draft ONE new skill as $DRAFTS/<name>/SKILL.md (frontmatter name: mukiflow-<name>, a one-line description of when to use it, then 3-6 numbered steps). For repeated review findings, draft a rule file $DRAFTS/rule-<name>.md (3-5 lines). At most 3 drafts. Write a summary to $DRAFTS/README.md: each draft, its confidence (seen N times in M repos), the evidence, and how to accept it. List weaker patterns (below the minimum) at the end as watching." ""
+echo "Drafts: $DRAFTS/  (review; accept by moving into local/skills or local/rules, then run setup.sh)"

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640" role="img" aria-label="muKIflow: agents do the work, you make three decisions">
+  <rect width="1280" height="640" fill="#0f172a"/>
+  <text x="80" y="170" fill="#f8fafc" font-family="Inter,Segoe UI,Helvetica,Arial,sans-serif" font-size="96" font-weight="800" letter-spacing="2">mu<tspan fill="#f59e0b">KI</tspan>flow</text>
+  <text x="80" y="235" fill="#94a3b8" font-family="Inter,Segoe UI,Helvetica,Arial,sans-serif" font-size="28">KI that ships. You decide. Human-gated agentic delivery for Claude Code</text>
+  <g font-family="Inter,Segoe UI,Helvetica,Arial,sans-serif" font-size="24" font-weight="600">
+    <g transform="translate(80,330)">
+      <rect width="150" height="64" rx="12" fill="#1e293b"/><text x="75" y="40" fill="#e2e8f0" text-anchor="middle">Ticket</text>
+      <rect x="185" width="150" height="64" rx="12" fill="#1e293b"/><text x="260" y="40" fill="#e2e8f0" text-anchor="middle">Plan</text>
+      <rect x="370" width="110" height="64" rx="32" fill="#f59e0b"/><text x="425" y="40" fill="#0f172a" text-anchor="middle">You</text>
+      <rect x="515" width="150" height="64" rx="12" fill="#1e293b"/><text x="590" y="40" fill="#e2e8f0" text-anchor="middle">Build</text>
+      <rect x="700" width="150" height="64" rx="12" fill="#1e293b"/><text x="775" y="40" fill="#e2e8f0" text-anchor="middle">Review</text>
+      <rect x="885" width="110" height="64" rx="32" fill="#f59e0b"/><text x="940" y="40" fill="#0f172a" text-anchor="middle">You</text>
+      <rect x="1030" width="110" height="64" rx="12" fill="#1e293b"/><text x="1085" y="40" fill="#e2e8f0" text-anchor="middle">Ship</text>
+    </g>
+  </g>
+  <text x="80" y="500" fill="#cbd5e1" font-family="Inter,Segoe UI,Helvetica,Arial,sans-serif" font-size="30">Agents do the work. You make three decisions.</text>
+  <text x="80" y="560" fill="#64748b" font-family="Inter,Segoe UI,Helvetica,Arial,sans-serif" font-size="24">Linear · Jira · GitHub · Azure · Terraform · Kubernetes · 72 skills · runs on your Claude plan</text>
+</svg>

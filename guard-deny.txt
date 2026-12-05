@@ -1,0 +1,28 @@
+# MUKIFLOW guard: one extended regex per line, matched (case-insensitive) against every Bash command agents run.
+# Add your own in ~/mukiflow/local/guard-deny.txt (all repos) or <repo>/.mukiflow/extensions/guard-deny.txt (one repo).
+terraform +(apply|destroy|import|state +(rm|mv|push))
+tofu +(apply|destroy)
+kubectl .*(delete|apply|patch|scale|edit|replace|rollout).*prod
+kubectl .*--context[= ]*[^ ]*prod
+helm +(install|upgrade|uninstall|delete|rollback)
+git +push
+git +reset +--hard
+git +clean +-[a-z]*f
+git +(rebase|filter-branch|filter-repo)
+gh +pr +merge
+gh +release +create
+rm +-[a-z]*r[a-z]* +[/~]
+(cat|less|more|head|tail|grep) .*\.env
+printenv
+(^|[;&| ])env( |$)
+curl .*\| *(ba|z)?sh
+wget .*\| *(ba|z)?sh
+az +.*(delete|create|update|set)
+aws +.*(delete|create|put|update|terminate)
+gcloud +.*(delete|create|update)
+docker +push
+npm +publish
+# offensive security tools are never run by agents (defensive scans: see skill authorized-security-testing)
+(^|[;&| ])(sqlmap|hydra|medusa|masscan|msfconsole|msfvenom|metasploit|nikto|wpscan|john|hashcat|crackmapexec)( |$)
+nmap .*(-sS|-sU|-O|--script|-A)( |$)
+zap-full-scan|zap-api-scan

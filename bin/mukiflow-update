@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# mukiflow-update: update the kit and re-apply setup. Your files are kept:
+#   config.env, tools.local.conf, local/ (your roles, skills, checks, guard rules, notify scripts), state/
+# Repos pick up new hooks the next time you run mukiflow-init in them (rules and memory are kept).
+set -euo pipefail
+MUKI_HOME="${MUKI_HOME:-$HOME/mukiflow}"
+cd "$MUKI_HOME"
+if git rev-parse --git-dir >/dev/null 2>&1; then
+  git pull --ff-only
+else
+  echo "$MUKI_HOME is not a git clone. Re-install with: git clone <your mukiflow repo> $MUKI_HOME"; exit 1
+fi
+exec "$MUKI_HOME/setup.sh" "$@"

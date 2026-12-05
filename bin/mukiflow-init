@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# mukiflow-init: set up MUKIFLOW in the current git repo, then onboarding (Gate 0).
+# Usage: mukiflow-init [--onboard] [--graphify|--no-graphify]
+#   --onboard      re-run the onboarding agent
+#   --graphify     build the Graphify code map now (default: ask when the repo has 150+ files)
+set -euo pipefail
+MUKI_HOME="${MUKI_HOME:-$HOME/mukiflow}"
+# shellcheck source=../lib/common.sh
+. "$MUKI_HOME/lib/common.sh"
+no_api_key
+
+ONBOARD=0; GRAPH=ask
+for a in "$@"; do case "$a" in --onboard) ONBOARD=1 ;; --graphify) GRAPH=yes ;; --no-graphify) GRAPH=no ;; esac; done
+
+REPO="$(git rev-parse --show-toplevel 2>/dev/null)" || { echo "Run this inside a git repo."; exit 1; }
+NAME="$(basename "$REPO")"
+M="$REPO/.mukiflow"; RUNS="$M/runs"
+# shellcheck disable=SC2034  # used by run_agent in lib/common.sh
+T="-"
+MEM="$MUKI_MEMORY/repos/$NAME"
+cd "$REPO"
+
+# 1. folder from template (existing files are kept, new template files are added)
+mkdir -p "$M"
+( cd "$MUKI_HOME/template/.mukiflow" && find . -type f ) | while read -r f; do
+  [ -e "$M/$f" ] || { mkdir -p "$M/$(dirname "$f")"; cp "$MUKI_HOME/template/.mukiflow/$f" "$M/$f"; }
+done
+cp "$MUKI_HOME/template/.mukiflow/hooks/"*.sh "$M/hooks/"            # hooks always follow the kit version
+mkdir -p "$M/runs" "$M/playbooks" "$M/extensions/roles/specialists" "$M/extensions/checks.d" "$MEM"
+chmod +x "$M/hooks/"*.sh "$M/verify.sh"
+
+# 2. hide from git without touching the team's .gitignore
+EXCL="$(git rev-parse --git-common-dir)/info/exclude"; mkdir -p "$(dirname "$EXCL")"
+for p in '.mukiflow/' 'CLAUDE.local.md' 'graphify-out/'; do grep -qsxF "$p" "$EXCL" || echo "$p" >> "$EXCL"; done
+
+# 3. memory outside the repo
+[ -e "$M/memory" ] || ln -s "$MEM" "$M/memory"
+
+# 4. hook settings with absolute paths (passed with --settings; nothing written to .claude/)
+write_settings "$M" "$REPO"
+
+# 5. normal Claude sessions in this repo read the same rules (CLAUDE.local.md is personal and hidden from git)
+grep -qsF '@.mukiflow/AGENTS.md' CLAUDE.local.md || printf '%s\n' '@.mukiflow/AGENTS.md' '@.mukiflow/memory/index.md' >> CLAUDE.local.md
+
+echo "MUKIFLOW ready in $NAME"
+
+# 6. Gate 0: onboarding agent writes AGENTS.md, verify.sh, memory index
+if [ ! -s "$MEM/index.md" ] || [ "$ONBOARD" = 1 ]; then
+  say "Gate 0: onboarding agent is scanning the repo (writes only inside .mukiflow and memory)"
+  skills_catalog "$RUNS/skills-catalog.md"
+  run_agent onboard "${MUKI_MODEL_BUILD:-sonnet}" "${MUKI_MAX_TURNS:-30}" \
+    "Read,Glob,Grep,Write,Edit,Bash(git log:*),Bash(git ls-files:*),Bash(ls:*)" "$REPO" "$RUNS/onboard.json" \
+    "$(sed -e "s|__M__|$M|g" -e "s|__MEM__|$MEM|g" -e "s|__SKILLS__|the catalog in $RUNS/skills-catalog.md|g" -e "s|__ROLES__|$(roles_available)|g" "$(find_file roles onboard.md)")"
+  chmod +x "$M/verify.sh" 2>/dev/null || true
+  echo
+  echo "Gate 0 - review and edit these, then you are ready:"
+  echo "  $M/AGENTS.md         rules for agents"
+  echo "  $M/verify.sh         test + lint command the builder must pass"
+  echo "  $MEM/index.md        repo memory"
+fi
+
+# 7. Graphify code map for big repos (rebuilt by a git hook after each commit/merge)
+FILES="$(git ls-files | wc -l | tr -d ' ')"
+if command -v graphify >/dev/null 2>&1 && [ ! -d graphify-out ] && [ "$GRAPH" != no ]; then
+  if [ "$GRAPH" = ask ] && [ "$FILES" -ge "${MUKI_GRAPHIFY_MIN_FILES:-150}" ] && [ -t 0 ]; then
+    read -r -p "Repo has $FILES files. Build the Graphify code map now (saves tokens on every ticket)? [y/n] " a
+    [ "$a" = y ] && GRAPH=yes
+  fi
+  if [ "$GRAPH" = yes ]; then
+    say "Building Graphify code map"
+    run_agent graphify "${MUKI_MODEL_BUILD:-sonnet}" 40 "Bash,Read,Write,Glob,Grep" "$REPO" "$RUNS/graphify.json" "/graphify ." ""
+    graphify hook install >/dev/null 2>&1 && echo "Graphify git hook installed: the map rebuilds after commits." || true
+  fi
+fi

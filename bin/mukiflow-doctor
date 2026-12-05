@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# mukiflow-doctor: is everything set up? Checks logins, tools, MCP load, config, repos. Read-only.
+set -uo pipefail
+MUKI_HOME="${MUKI_HOME:-$HOME/mukiflow}"
+# shellcheck source=../lib/common.sh
+. "$MUKI_HOME/lib/common.sh"
+ok()   { printf '  \033[32m✓\033[0m %s\n' "$*"; }
+warn() { printf '  \033[33m!\033[0m %s\n' "$*"; W=$((W+1)); }
+bad()  { printf '  \033[31m✗\033[0m %s\n' "$*"; E=$((E+1)); }
+have() { command -v "$1" >/dev/null 2>&1; }
+W=0; E=0
+
+echo "Claude"
+[ -z "${ANTHROPIC_API_KEY:-}" ] && ok "no ANTHROPIC_API_KEY (subscription only)" || bad "ANTHROPIC_API_KEY is set - usage would be billed pay-as-you-go"
+have claude && ok "claude $(claude --version 2>/dev/null | head -n 1)" || bad "Claude Code not installed"
+mcp="$(claude mcp list 2>/dev/null || true)"
+n="$(printf '%s\n' "$mcp" | grep -c ':' || true)"
+if [ "$n" -gt 10 ]; then warn "$n MCP servers configured. Every enabled server's tools load into each session; keep under ~10 per project (disable unused ones)."
+else ok "$n MCP servers configured"; fi
+printf '%s\n' "$mcp" | grep -q '^linear' && ok "Linear MCP configured" || warn "Linear MCP missing: claude mcp add --scope user --transport http linear https://mcp.linear.app/mcp"
+printf '%s\n' "$mcp" | grep -i '^linear' | grep -qi 'connected' && ok "Linear MCP connected" || warn "Linear MCP not connected - in claude run /mcp and authenticate"
+
+echo "Tools"
+for t in git gh jq; do have "$t" && ok "$t" || bad "$t missing"; done
+gh auth status >/dev/null 2>&1 && ok "gh logged in" || bad "gh not logged in: gh auth login"
+for t in graphify tflint checkov trivy gitleaks hadolint actionlint kubeconform helm conftest infracost oasdiff; do
+  have "$t" || warn "$t not installed (optional; setup.sh --with=devops-tools)"
+done
+[ -d /Applications/Orca.app ] && ok "Orca installed" || warn "Orca not installed (optional; setup.sh --with=orca)"
+
+echo "Config"
+[ -f "$MUKI_HOME/config.env" ] && ok "config.env" || bad "config.env missing - run setup.sh"
+if ticket_api_ready; then ok "$MUKI_TICKET_SOURCE API credentials set (snapshots, auto-pickup, gate replies)"
+elif [ "$MUKI_TICKET_SOURCE" = jira ]; then warn "Jira credentials empty (JIRA_BASE_URL, JIRA_EMAIL, JIRA_API_TOKEN) - no auto-pickup, agents fall back to the Atlassian MCP"
+else warn "LINEAR_API_KEY empty - mukiflow-watch cannot pick up tickets; agents fall back to the Linear MCP"; fi
+[ -n "${SLACK_WEBHOOK_URL:-}${TEAMS_WEBHOOK_URL:-}" ] && ok "notification webhook set" || warn "no Slack/Teams webhook - only macOS notifications"
+for pair in ${MUKI_REPOS:-}; do
+  r="${pair#*=}"
+  if [ ! -d "$r/.git" ]; then warn "repo for ${pair%%=*} not found: $r"
+  elif [ ! -f "$r/.mukiflow/claude-settings.json" ]; then warn "$(basename "$r") not onboarded: cd $r && mukiflow-init"
+  else ok "$(basename "$r") onboarded$( [ -d "$r/graphify-out" ] && echo ', Graphify map' )"; fi
+done
+[ -e "$MUKI_STATE/STOP" ] && warn "kill switch is ON (mukiflow-stop --resume)"
+[ -f "$HOME/Library/LaunchAgents/dev.mukiflow.watch.plist" ] && ok "watcher installed (24/7)" || warn "watcher not installed (mukiflow-watch --install)"
+[ -d "$MUKI_MEMORY/.git" ] && { git -C "$MUKI_MEMORY" remote | grep -q . && ok "memory repo has a remote" || warn "memory repo has no remote - push it to a PRIVATE repo for backup"; }
+
+echo
+echo "$E problem(s), $W warning(s)."
+[ "$E" -eq 0 ]

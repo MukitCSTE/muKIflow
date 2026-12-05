@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# mukiflow-stop: kill switch. Stops all MUKIFLOW agents now and pauses the scheduler.
+#   mukiflow-stop            stop everything
+#   mukiflow-stop --resume   allow work again (stopped tickets: re-run mukiflow-run <ID>)
+set -uo pipefail
+MUKI_HOME="${MUKI_HOME:-$HOME/mukiflow}"
+# shellcheck source=../lib/common.sh
+. "$MUKI_HOME/lib/common.sh"
+if [ "${1:-}" = --resume ]; then rm -f "$MUKI_STATE/STOP"; echo "MUKIFLOW resumed."; exit 0; fi
+touch "$MUKI_STATE/STOP"
+for f in "$MUKI_STATE"/*.pid; do
+  [ -e "$f" ] || continue
+  p="$(cat "$f")"; pkill -P "$p" 2>/dev/null; kill "$p" 2>/dev/null
+done
+rm -rf "$MUKI_STATE/slots"/*
+notify "Kill switch: all MUKIFLOW agents stopped. Resume with: mukiflow-stop --resume"
+echo "Stopped. Work in progress stays in the worktrees under $MUKI_WORKTREES."

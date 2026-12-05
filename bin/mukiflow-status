@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# mukiflow-status: what every ticket and agent is doing.
+#   mukiflow-status          tickets and their state
+#   mukiflow-status --live   live feed of agent tool calls across all repos (Ctrl-C to quit)
+# Orca shows the same worktrees: in Orca, open the repo and "Show" the worktrees under Non-Orca worktrees.
+set -uo pipefail
+MUKI_HOME="${MUKI_HOME:-$HOME/mukiflow}"
+# shellcheck source=../lib/common.sh
+. "$MUKI_HOME/lib/common.sh"
+
+if [ "${1:-}" = --live ]; then
+  logs="$(for r in "$MUKI_STATE"/*.repo; do [ -e "$r" ] && echo "$(cat "$r")/.mukiflow/runs/events.jsonl"; done | sort -u | while read -r f; do touch "$f" 2>/dev/null && echo "$f"; done)"
+  [ -n "$logs" ] || { echo "No repos yet."; exit 0; }
+  # shellcheck disable=SC2086
+  tail -n 0 -F $logs 2>/dev/null | jq -r --unbuffered '"\(.t[11:19])  \(.role | .[0:14] | . + (" " * (14 - length)))  \(.tool // .event)  \(.cwd // "" | split("/") | .[-1])"' 2>/dev/null
+  exit 0
+fi
+
+[ -e "$MUKI_STATE/STOP" ] && echo "KILL SWITCH ON (mukiflow-stop --resume)"
+u="$(cat "$MUKI_STATE/paused-until" 2>/dev/null || echo 0)"
+[ "$u" -gt "$(date +%s)" ] && echo "Paused for usage limit: $(( (u - $(date +%s)) / 60 )) min left"
+echo "Agents running: $(find "$MUKI_STATE/slots" -mindepth 1 -maxdepth 1 2>/dev/null | wc -l | tr -d ' ') / ${MUKI_MAX_AGENTS:-3}"
+echo
+printf '%-14s %-18s %-14s %s\n' TICKET STATUS REPO PR
+for s in "$MUKI_STATE"/*.status; do
+  [ -e "$s" ] || continue
+  t="$(basename "$s" .status)"
+  printf '%-14s %-18s %-14s %s\n' "$t" "$(cat "$s")" "$(basename "$(cat "$MUKI_STATE/$t.repo" 2>/dev/null || echo -)")" "$(cat "$MUKI_STATE/$t.pr" 2>/dev/null || echo -)"
+done
+echo
+echo "Waiting for you: mukiflow-approve    Live feed: mukiflow-status --live"

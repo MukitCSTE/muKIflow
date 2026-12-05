@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# mukiflow-checks BASE: deterministic quality and security checks on files changed since BASE. Costs no tokens.
+# Runs only tools that are installed and relevant; prints a markdown report.
+# Extend: drop an executable script into ~/mukiflow/local/checks.d/ or <repo>/.mukiflow/extensions/checks.d/.
+#   It gets BASE as $1 and the changed files on stdin; print findings; exit non-zero to fail.
+# Install the DevOps tools with: ~/mukiflow/setup.sh --with=devops-tools
+set -uo pipefail
+MUKI_HOME="${MUKI_HOME:-$HOME/mukiflow}"
+# shellcheck source=../lib/common.sh
+. "$MUKI_HOME/lib/common.sh"
+BASE="${1:-origin/HEAD}"
+CHANGED="$(git diff --name-only "$BASE...HEAD" 2>/dev/null || git diff --name-only HEAD~1)"
+FAILS=0
+
+has()     { command -v "$1" >/dev/null 2>&1; }
+changed() { printf '%s\n' "$CHANGED" | grep -Eq "$1"; }
+files()   { printf '%s\n' "$CHANGED" | grep -E "$1" | while read -r f; do [ -f "$f" ] && echo "$f"; done; }
+check() {  # check NAME TOOL COMMAND...
+  local name="$1" tool="$2"; shift 2
+  if ! has "$tool"; then echo "- $name: skipped ($tool not installed)"; return; fi
+  local out rc
+  out="$("$@" 2>&1)"; rc=$?
+  if [ "$rc" -eq 0 ]; then echo "### $name: PASS"; else echo "### $name: FAIL"; FAILS=$((FAILS+1)); fi
+  printf '%s\n' "$out" | tail -n 30 | sed 's/^/    /'
+}
+tf_dirs() { files '\.tf$' | xargs -n1 dirname 2>/dev/null | sort -u; }
+
+echo "# MUKIFLOW checks (changed since $BASE)"
+echo "Changed files: $(printf '%s\n' "$CHANGED" | grep -c . || true)"
+echo
+
+# --- Terraform: format, lint, policy, security, cost
+if changed '\.tf$|\.tfvars$'; then
+  check "terraform fmt" terraform terraform fmt -check -recursive
+  for d in $(tf_dirs); do
+    check "tflint $d" tflint tflint --chdir "$d"
+    check "checkov $d" checkov checkov -d "$d" --quiet --compact
+    check "trivy config $d" trivy trivy config --quiet --exit-code 1 --severity HIGH,CRITICAL "$d"
+    [ -d policy ] && check "conftest $d" conftest conftest test "$d" --policy policy
+    if [ -n "${INFRACOST_API_KEY:-}" ]; then
+      check "infracost $d" infracost infracost diff --path "$d" --compare-to "$BASE" --format table
+    fi
+  done
+fi
+# --- containers
+for f in $(files '(^|/)Dockerfile'); do check "hadolint $f" hadolint hadolint "$f"; done
+# --- CI
+changed '^\.github/workflows/' && check "actionlint" actionlint actionlint
+# --- Kubernetes / Helm
+for c in $(printf '%s\n' "$CHANGED" | grep -E '(Chart\.yaml|values[^/]*\.ya?ml|templates/)' | sed -E 's#/(templates/.*|Chart\.yaml|values[^/]*)$##' | sort -u); do
+  [ -f "$c/Chart.yaml" ] && check "helm lint $c" helm helm lint "$c"
+done
+k8s="$(files '(k8s|kube|manifests|deploy)/.*\.ya?ml$' | tr '\n' ' ')"
+# shellcheck disable=SC2086
+[ -n "$k8s" ] && check "kubeconform" kubeconform kubeconform -summary -ignore-missing-schemas $k8s
+[ -n "$k8s" ] && [ -d policy ] && check "conftest k8s" conftest conftest test $k8s --policy policy
+# --- dependencies (vulnerabilities in changed manifests)
+changed '(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|requirements.*\.txt|poetry\.lock|go\.sum|\.csproj|packages\.lock\.json)$' && \
+  check "trivy fs (dependencies)" trivy trivy fs --quiet --scanners vuln --exit-code 1 --severity HIGH,CRITICAL .
+# --- API contracts: breaking changes (oasdiff)
+for f in $(files '(openapi|swagger)[^/]*\.(ya?ml|json)$'); do
+  if has oasdiff && git cat-file -e "$BASE:$f" 2>/dev/null; then
+    git show "$BASE:$f" > "${TMPDIR:-/tmp}/mukiflow-base-spec.$$" 2>/dev/null
+    check "oasdiff breaking $f" oasdiff oasdiff breaking "${TMPDIR:-/tmp}/mukiflow-base-spec.$$" "$f" --fail-on ERR
+    rm -f "${TMPDIR:-/tmp}/mukiflow-base-spec.$$"
+  fi
+done
+# --- secrets: always
+if has gitleaks && gitleaks git --help >/dev/null 2>&1; then
+  check "gitleaks (new commits)" gitleaks gitleaks git --no-banner --log-opts="$BASE..HEAD" .
+else
+  check "gitleaks (new commits)" gitleaks gitleaks detect --no-banner --source . --log-opts="$BASE..HEAD"
+fi
+# --- your checks (checks.d)
+for d in $(ext_dirs checks.d); do
+  for s in "$d"/*; do
+    [ -x "$s" ] || continue
+    out="$(printf '%s\n' "$CHANGED" | "$s" "$BASE" 2>&1)"; rc=$?
+    if [ "$rc" -eq 0 ]; then echo "### $(basename "$s"): PASS"; else echo "### $(basename "$s"): FAIL"; FAILS=$((FAILS+1)); fi
+    printf '%s\n' "$out" | tail -n 30 | sed 's/^/    /'
+  done
+done
+
+echo
+echo "Summary: $FAILS failing check(s)."
+exit 0

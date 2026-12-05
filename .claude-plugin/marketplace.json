@@ -1,0 +1,12 @@
+{
+  "name": "mukiflow",
+  "owner": { "name": "MD Mukit Khan" },
+  "plugins": [
+    {
+      "name": "mukiflow",
+      "source": "./",
+      "description": "MUKIFLOW skills and /mukiflow commands. Run setup.sh for the full pipeline (scripts, hooks, scheduler).",
+      "version": "0.3.0"
+    }
+  ]
+}
