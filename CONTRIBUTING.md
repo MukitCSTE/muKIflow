@@ -27,5 +27,7 @@ Both run in CI on every push and pull request.
 
 ## Pull requests
 
+- `main` is protected: every PR needs green CI (Ubuntu and macOS) and an approval from the code owner ([CODEOWNERS](.github/CODEOWNERS)). New pushes dismiss earlier approvals.
+
 - One topic per PR, under ~400 changed lines where possible.
 - Describe what you changed, why, and how you tested it.

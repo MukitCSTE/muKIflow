@@ -339,6 +339,7 @@ write_settings() {
   excl="$(printf '%s\n' ${MUKI_SANDBOX_EXCLUDED:-} | { grep . || true; } | jq -R . | jq -s -c .)"
   gitdir="$(git -C "$repo" rev-parse --git-common-dir 2>/dev/null || echo "$repo/.git")"
   case "$gitdir" in /*) ;; *) gitdir="$repo/$gitdir" ;; esac
+  gitdir="$(cd "$gitdir" 2>/dev/null && pwd -P || echo "$gitdir")"   # real path: macOS /var -> /private/var
   on=false; [ "${MUKI_SANDBOX:-1}" = 1 ] && on=true
   sed "s|__MUKI__|$m|g" "$m/claude-settings.template.json" |
   jq --argjson on "$on" --argjson d "$doms" --argjson x "$excl" --arg git "$gitdir" --arg home "$HOME" '

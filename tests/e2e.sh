@@ -70,7 +70,7 @@ check "repo stays clean in git"      test -z "$(git status --porcelain)"
 check "repo extension dirs"          test -d .mukiflow/extensions/checks.d
 check "sandbox on, no escape hatch"  jq -e '.sandbox.enabled and (.sandbox.allowUnsandboxedCommands|not)' .mukiflow/claude-settings.json
 check "sandbox allows registries"    jq -e '.sandbox.network.allowedDomains | index("registry.npmjs.org")' .mukiflow/claude-settings.json
-check "sandbox can write git data"   jq -e --arg g "$W/repo/.git" '.sandbox.filesystem.allowWrite | index($g)' .mukiflow/claude-settings.json
+check "sandbox can write git data"   jq -e --arg g "$(cd "$W/repo/.git" && pwd -P)" '.sandbox.filesystem.allowWrite | index($g)' .mukiflow/claude-settings.json
 check "hooks kept with sandbox"      jq -e '.hooks.PreToolUse and .hooks.Stop' .mukiflow/claude-settings.json
 
 # ------------------------------------------------------------------ hooks

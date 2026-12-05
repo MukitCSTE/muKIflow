@@ -1,0 +1,9 @@
+# Every change needs approval from the maintainer before it can be merged.
+*       @MukitCSTE
+
+# Security-sensitive parts (listed separately so the rule stays if more owners are added later)
+/template/.mukiflow/hooks/   @MukitCSTE
+/guard-deny.txt              @MukitCSTE
+/sandbox-domains.txt         @MukitCSTE
+/lib/common.sh               @MukitCSTE
+/.github/                    @MukitCSTE

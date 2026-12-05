@@ -35,7 +35,7 @@ In the GitHub web UI:
 
 1. **Settings -> General -> Social preview:** upload a PNG export of `assets/banner.svg` (1280x640).
 2. **Settings -> Code security:** enable private vulnerability reporting, Dependabot alerts and secret scanning.
-3. **Settings -> Branches:** protect `main` (require CI and one review for outside PRs).
+3. **Settings -> Rules -> Rulesets -> New ruleset -> Import a ruleset:** upload [`.github/rulesets/protect-main.json`](../.github/rulesets/protect-main.json). It protects `main`: no deletion or force-push, every PR needs green CI on Ubuntu and macOS plus your approval as code owner ([`.github/CODEOWNERS`](../.github/CODEOWNERS)); repo admins (you) may bypass, so you can still merge your own changes.
 4. Pin the repo on your profile.
 
 ## 4. Launch posts (edit to your voice)
