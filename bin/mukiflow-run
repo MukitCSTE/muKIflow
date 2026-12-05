@@ -127,6 +127,7 @@ GROUPS_LIST="$(step_lines | sed -n 's/.*group: *\([A-Za-z0-9]*\).*/\1/p' | sort 
 [ -n "$GROUPS_LIST" ] || GROUPS_LIST="A"
 [ "$(echo "$GROUPS_LIST" | wc -w | tr -d ' ')" -gt 1 ] || MODE=single
 note execution "$MODE/$RISK/$(echo "$GROUPS_LIST" | wc -w | tr -d ' ')"
+ticket_status "$T" start
 
 # ============================================================ 2. worktrees
 git -C "$REPO" fetch -q origin 2>/dev/null || true
@@ -229,6 +230,10 @@ for i in $(seq 1 "$MAX_FIX"); do
 
   if [ "$ok" = 1 ]; then PASS=1; note review "pass-$i"; break; fi
   note review "fail-$i"
+  nfail="$( { grep -cE '^DoD:.*\|[[:space:]]*FAIL[[:space:]]*\|' "$REVIEW" 2>/dev/null || true; } | head -n 1)"
+  if [ "$i" = 1 ] && [ "${nfail:-0}" -gt "${MUKI_REPLAN_FAILS:-2}" ]; then
+    escalate "$nfail definition-of-done checks failed in the first review - the plan may be wrong, not just the code. $(grep -m1 '^ROOT CAUSE:' "$REVIEW" || true) Review: $REVIEW"
+  fi
 done
 [ "$PASS" = 1 ] || escalate "still failing review after $MAX_FIX rounds. Reviews: $RUNS/$T-review*.md  Worktree: $WT"
 
@@ -239,7 +244,9 @@ git -C "$WT" diff --stat "$BASE...HEAD" | tail -n 20 >&2
 LINES="$(git -C "$WT" diff --numstat "$BASE...HEAD" | awk '{a+=$1; d+=$2} END {print a+d+0}')"
 [ "$LINES" -gt "$DIFF_CAP" ] && echo "Warning: $LINES changed lines (cap $DIFF_CAP). Consider splitting." >&2
 sed -n '1,40p' "$REVIEW" >&2
-d="$(gate "$T" pr "$RUNS" "Reviews passed. $LINES changed lines on $BR.")"
+UNV="$( { grep -cE '^DoD:.*\|[[:space:]]*UNVERIFIED' "$REVIEW" 2>/dev/null || true; } | head -n 1)"
+[ "${UNV:-0}" -gt 0 ] && { say "Definition of done: $UNV check(s) could not be verified - check them yourself:"; grep -E '^DoD:.*UNVERIFIED' "$REVIEW" >&2 || true; }
+d="$(gate "$T" pr "$RUNS" "Reviews passed. $LINES changed lines on $BR.$( [ "${UNV:-0}" -gt 0 ] && echo " $UNV DoD check(s) unverified - see above.")")"
 case "$d" in y|Y|yes) note gate2 approved ;; *) stop stopped gate2 "Stopped. Work kept in $WT on $BR" ;; esac
 
 TITLE="$(pr_title)"
@@ -262,6 +269,7 @@ set_status "$T" pr-open
 note pr opened
 notify "$T PR opened: $PR_URL - approve it on GitHub (Gate 3)."
 ticket_comment "$T" "MUKIFLOW opened a PR: $PR_URL"
+ticket_status "$T" review
 
 # ============================================================ 7. memory + proposals
 say "7. Memory keeper ($MODEL_MEMORY) saves lessons and proposes skill/rule updates"

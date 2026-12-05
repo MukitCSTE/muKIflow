@@ -172,6 +172,15 @@ check "fix round read reviews"       grep -q "Fix every blocker" "$STUB_LOG"
 check "nothing pushed"               bash -c "! git ls-remote --exit-code --heads '$W/origin.git' mukiflow/ENG-3"
 check "status escalated"             test "$(cat "$MH/state/ENG-3.status")" = escalated
 
+section "definition of done: replan stop and unverified checks"
+printf 'y\n' > "$W/a12"
+STUB_DOD=fail3 MUKI_TTY="$W/a12" mukiflow-run ENG-12 > "$W/run12.log" 2>&1; rc=$?
+check "many DoD fails -> ask human"  bash -c "[ '$rc' = 2 ] && grep -q 'definition-of-done checks failed' '$W/run12.log' && grep -q 'ROOT CAUSE: plan misses' '$W/run12.log'"
+check "no fix loop after replan stop" test ! -e .mukiflow/runs/ENG-12-fix-2.json
+printf 'y\ny\n' > "$W/a13"
+STUB_DOD=unverified MUKI_TTY="$W/a13" mukiflow-run ENG-13 > "$W/run13.log" 2>&1
+check "unverified shown at Gate 2"   grep -q "1 DoD check(s) unverified" "$W/run13.log"
+
 # ------------------------------------------------------------------ unattended gates
 section "unattended: gates via mukiflow-approve and Linear comment"
 MUKI_PR_TITLE="[{ticket}] {title}" LINEAR_API_KEY=lin_test MUKI_LINEAR_COMMENTS=1 MUKI_NONINTERACTIVE=1 mukiflow-run ENG-4 > "$W/run4.log" 2>&1 &
@@ -189,6 +198,7 @@ check "plan posted to Linear"        grep -q "linear-comment" "$NOTIFY_LOG"
 check "Linear snapshot for agents"   grep -q "Linear desc" .mukiflow/runs/ENG-4-ticket.md
 check "snapshot replaces ticket MCP" grep -q "Ticket text (snapshot from Linear)" "$STUB_LOG"
 check "agents never get credentials" test ! -f "$STUB_LOG.leak"
+check "Linear: In Progress then In Review" bash -c "grep -n 'linear-state s1' '$NOTIFY_LOG' | head -n1 | cut -d: -f1 > '$W/l1'; grep -n 'linear-state s2' '$NOTIFY_LOG' | head -n1 | cut -d: -f1 > '$W/l2'; [ -s '$W/l1' ] && [ \$(cat '$W/l1') -lt \$(cat '$W/l2') ]"
 check "custom PR title format"       grep -q -- "--title \[ENG-4\] Add hello " "$GH_LOG"
 
 # ------------------------------------------------------------------ ticket drafts: the human decides before anything is created
@@ -235,6 +245,7 @@ wait "$pj"; rc=$?
 rm -f "$CURL_DIR/jira-comments.json"
 check "Jira comments approved gates" test "$rc" = 0
 check "plan posted to Jira"          grep -q "jira-comment \*\*MUKIFLOW plan" "$NOTIFY_LOG"
+check "Jira: transitions to In Progress + In Review" bash -c "grep -q 'jira-transition 21' '$NOTIFY_LOG' && grep -q 'jira-transition 31' '$NOTIFY_LOG'"
 check "PR link posted to Jira"       grep -q "jira-comment MUKIFLOW opened a PR" "$NOTIFY_LOG"
 check "agents never get Jira token"  test ! -f "$STUB_LOG.leak"
 echo '{"issues":[{"key":"PAY-8","fields":{"summary":"Low one","priority":{"name":"Low"},"project":{"key":"PAY"},"labels":["mukiflow"]}},{"key":"PAY-9","fields":{"summary":"Urgent","priority":{"name":"Highest"},"project":{"key":"PAY"},"labels":["mukiflow"]}}]}' > "$CURL_DIR/jira-search.json"
@@ -266,9 +277,10 @@ check "PR watcher fix pushed"        bash -c "git -C '$W/origin.git' log mukiflo
 rm -f "$GH_DIR/comments.json"
 jq '.reviewDecision="APPROVED"' "$GH_DIR/pr.json" > "$GH_DIR/t" && mv "$GH_DIR/t" "$GH_DIR/pr.json"
 echo '[{"databaseId":1,"name":"ci","status":"completed","conclusion":"success"}]' > "$GH_DIR/runs.json"
-MUKI_AUTO_MERGE=1 MUKI_HEALTH_URL=http://health.test MUKI_HEALTH_MINUTES=0 MUKI_SMOKE_CMD="test -f README" mukiflow-ship ENG-1 > "$W/ship1.log" 2>&1; rc=$?
+LINEAR_API_KEY=lin_test MUKI_STATUS_DONE=Done MUKI_AUTO_MERGE=1 MUKI_HEALTH_URL=http://health.test MUKI_HEALTH_MINUTES=0 MUKI_SMOKE_CMD="test -f README" mukiflow-ship ENG-1 > "$W/ship1.log" 2>&1; rc=$?
 check "ships (exit 0)"               test "$rc" = 0
 check "merged by MUKIFLOW"           grep -q "pr merge" "$GH_LOG"
+check "merged -> QA, verified -> Done" bash -c "grep -q 'linear-state s3' '$NOTIFY_LOG' && grep -q 'linear-state s4' '$NOTIFY_LOG'"
 check "status done"                  test "$(cat "$MH/state/ENG-1.status")" = "done"
 check "worktree cleaned"             test ! -d "$WT1"
 

@@ -18,6 +18,10 @@ MUKIFLOW is not "many agents chatting". It is a **predefined workflow with human
 | Sandbox instead of permission prompts | OS sandbox (Seatbelt / bubblewrap) with network and write allowlists, plus guard hooks | Anthropic, [Beyond permission prompts](https://www.anthropic.com/engineering/claude-code-sandboxing) |
 | Measure delivery, not vibes | DORA metrics, gate time, cost per ticket, pass@k evals on past tickets | DORA research ([dora.dev](https://dora.dev)) |
 
+## One agent, many playbooks (the default)
+
+The default unit of work is **one agent running one playbook**: the steps of a ticket, in order, in one session, each naming the skill to load. Reusable knowledge lives once in skills, rules and the memory index - "stored once, linked as a rule" - instead of in a new agent per task. A definition of done with 5-10 evidence-based checks makes "finished" verifiable. Multiple agents are the exception described below, proposed by the planner, challenged by the plan reviewer and shown to you at Gate 1.
+
 ## Single playbook vs parallel groups vs multi-agent
 
 The planner chooses a **mode** for every ticket and the plan reviewer checks it. The rule of thumb:

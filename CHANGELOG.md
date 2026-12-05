@@ -5,7 +5,9 @@
 - `mukiflow-ticket`: draft a bug / feature / task ticket from a description, with duplicate check against open tickets; the human chooses create new, add to an existing ticket, edit or discard before anything is sent to Linear or Jira. `--list`, `--review`, `--decide` for unattended use.
 - Follow-up ticket drafts: the memory keeper drafts tickets for out-of-scope problems found in a run; they wait for your decision (`MUKI_FOLLOWUP_DRAFTS`).
 - PR titles always carry the ticket key, with a configurable format (`MUKI_PR_TITLE`, e.g. `[{ticket}] {title}`).
-- Gate 1 shows the execution path: single playbook or parallel agents, roles, and the planner's reason.
+- Gate 1 shows the execution path: single playbook or parallel agents, roles, and the planner's reason. One agent + playbook is the explicit default; the plan reviewer challenges parallel plans.
+- Definition of done: 5-10 evidence-based checks per playbook; the reviewer reports PASS / FAIL / UNVERIFIED with evidence; unverified checks are shown at Gate 2; more than 2 failures in the first review stop the run and ask you (`MUKI_REPLAN_FAILS`).
+- Ticket status sync over the API: In Progress at Gate 1, In Review at PR, QA at merge, optional Done / Blocked after deploy (`MUKI_STATUS_*`).
 
 ## 0.3.0
 

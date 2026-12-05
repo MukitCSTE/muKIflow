@@ -36,7 +36,12 @@ case "$p" in
   *"Write your findings to"*)
     f="$(path 'Write your findings to')"; v="${STUB_VERDICT:-PASS}"
     case "$f" in *-review-security.md) v="${STUB_SEC_VERDICT:-PASS}" ;; esac
-    printf 'Findings: none\nVERDICT: %s\n' "$v" > "$f" ;;
+    : > "$f"
+    case "${STUB_DOD:-}" in
+      fail3) for c in a b c; do echo "DoD: check $c | FAIL | not met" >> "$f"; done; echo "ROOT CAUSE: plan misses the API change" >> "$f"; v=FAIL ;;
+      unverified) echo "DoD: p95 latency unchanged | UNVERIFIED | no load test environment" >> "$f" ;;
+    esac
+    printf 'Findings: none\nVERDICT: %s\n' "$v" >> "$f" ;;
   *"is done. Memory index"*) printf '\n## Lessons\n- stub lesson\n' >> "$(path 'Memory index:')"
     q="$(path 'Drafts folder:')"; t="$(printf '%s' "$p" | sed -n 's/^Ticket \([^ ]*\) is done.*/\1/p')"
     [ -n "$q" ] && printf '{"type":"bug","title":"Flaky test in %s area","description":"Context: noticed during review","labels":["tests"],"related":[],"recommendation":"new","reason":"out of scope"}\n' "$t" > "$q/draft-$t-1.json" ;;
@@ -76,6 +81,8 @@ case "$url" in
     case "$method $url" in
       "GET "*/search/jql*) echo "jira-search $url" >> "$NOTIFY_LOG"; cat "$CURL_DIR/jira-search.json" 2>/dev/null || echo '{"issues":[]}' ;;
       "GET "*/myself) echo '{"accountId":"me-1"}' ;;
+      "GET "*/transitions) echo '{"transitions":[{"id":"21","name":"Start work","to":{"name":"In Progress"}},{"id":"31","name":"Ready for review","to":{"name":"In Review"}},{"id":"41","name":"To QA","to":{"name":"QA"}}]}' ;;
+      "POST "*/transitions) echo "jira-transition $(printf '%s' "$data" | jq -r '.transition.id')" >> "$NOTIFY_LOG" ;;
       "POST "*/rest/api/2/issue) echo "jira-create $(printf '%s' "$data" | jq -r '.fields.summary') type=$(printf '%s' "$data" | jq -r '.fields.issuetype.name')" >> "$NOTIFY_LOG"; echo '{"key":"PAY-77"}' ;;
       "POST "*/comment) echo "jira-comment $(printf '%s' "$data" | jq -r .body | head -n 1)" >> "$NOTIFY_LOG"; echo '{"id":"1"}' ;;
       "GET "*"/comment?maxResults=0") echo '{"total":0}' ;;
@@ -87,6 +94,8 @@ case "$url" in
     q="$(printf '%s' "$data" | jq -r .query)"
     case "$q" in
       *"issues(first:100"*) echo '{"data":{"issues":{"nodes":[{"identifier":"ENG-7","title":"Login broken"}]}}}' ;;
+      *"team{states"*) echo '{"data":{"issue":{"id":"uuid-1","state":{"name":"Todo"},"team":{"states":{"nodes":[{"id":"s1","name":"In Progress"},{"id":"s2","name":"In Review"},{"id":"s3","name":"QA"},{"id":"s4","name":"Done"}]}}}}}' ;;
+      *issueUpdate*) echo "linear-state $(printf '%s' "$data" | jq -r '.variables.s')" >> "$NOTIFY_LOG"; echo '{"data":{"issueUpdate":{"success":true}}}' ;;
       *"teams(filter"*) echo '{"data":{"teams":{"nodes":[{"id":"team-1"}]}}}' ;;
       *issueLabels*) echo '{"data":{"issueLabels":{"nodes":[{"id":"label-bug"}]}}}' ;;
       *issueCreate*) echo "linear-create $(printf '%s' "$data" | jq -r '.variables.i.title') labels=$(printf '%s' "$data" | jq -c '.variables.i.labelIds')" >> "$NOTIFY_LOG"; echo '{"data":{"issueCreate":{"success":true,"issue":{"identifier":"ENG-500","url":"u"}}}}' ;;

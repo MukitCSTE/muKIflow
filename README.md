@@ -168,6 +168,60 @@ mukiflow-status --live      # live feed of every agent's tool calls
 
 Inside Claude Code (plugin): `/mukiflow:status`, `/mukiflow:approve`, `/mukiflow:report`, `/mukiflow:plan`, `/mukiflow:verify`, `/mukiflow:doctor`, `/mukiflow:learn`.
 
+## One agent, many playbooks - multi-agent only when it pays
+
+Most "agent teams" are a mesh of agents passing context to each other: expensive, hard to debug, hard to review. muKIflow does the opposite by default: **one agent per step, one playbook per ticket**, and reusable skills as the toolbox.
+
+| | One agent + playbook (default) | Multiple agents in parallel (exception) |
+| --- | --- | --- |
+| How | One builder runs the playbook steps in order in one session, loading the skill each step names | 2-3 builders run independent groups in separate git worktrees, merged after |
+| Token cost | ~1x | ~2-3x and more coordination |
+| Context | One coherent context, nothing lost in hand-offs | Each agent sees only its slice |
+| Review | One diff that tells one story | Several diffs merged; conflicts possible |
+| Use when | Steps depend on each other or touch the same files - **most tickets** | Parts are truly independent, touch different files, each is substantial, and wall-clock time matters (e.g. Terraform module + UI banner + runbook) |
+| Examples | Endpoint + test + docs; bug fix; dependency upgrade | Infra change and frontend change in one ticket |
+
+**How muKIflow decides**
+
+1. **Planner** writes `mode: single` unless parallel clearly earns its cost, and must give a reason: `mode: parallel - infra and UI are independent`.
+2. **Plan reviewer** (a separate agent) challenges it: if the groups share files or are small, it switches the plan back to single.
+3. **Gate 1 - you** see the execution path before any code: `single playbook: 1 builder in order, roles: backend-dev` or `parallel: 2 agents in separate worktrees (groups A B), roles: devops-dev ui-dev - <reason>`. Answer `c "do it as one agent"` to change it.
+4. **Gate 2 - you** see whether the result needs a split: the reviewer flags a PR that grew too big, and follow-up work becomes a ticket draft instead of a bigger PR.
+
+Where multiple agents are always used: **independent reviewers** (code, security, reliability, accessibility, API contract). Judging is naturally parallel, and no agent grades its own work.
+
+**Definition of done with evidence.** Every playbook has 5-10 checks specific to the ticket ("`npm test -- orders` passes", "GET /orders returns 429 after 100 requests"), never vague words. The reviewer reports each one as `PASS`, `FAIL` or `UNVERIFIED` with the evidence it used, never silently passing what it could not check. Unverified checks are shown to you at Gate 2. If more than two checks fail in the first review, muKIflow stops and asks you - the plan is probably wrong, so patching the code would hide the real problem.
+
+**Why this is the professional default** - from Anthropic's engineering guidance:
+
+- Start with the simplest solution and add complexity only when it demonstrably improves results - most successful agent systems use simple, composable patterns, not complex frameworks ([Building effective agents](https://www.anthropic.com/engineering/building-effective-agents)).
+- Multi-agent systems shine for breadth-first work with many independent directions, cost several times more tokens, and most coding tasks have fewer truly parallelizable parts than research ([How we built our multi-agent research system](https://www.anthropic.com/engineering/multi-agent-research-system)).
+- Keep each agent's context small and high-signal; hand off through structured files, not long chat histories ([Effective context engineering](https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents), [Effective harnesses for long-running agents](https://www.anthropic.com/engineering/effective-harnesses-for-long-running-agents)).
+- Package expertise as skills that load on demand instead of building a new agent per task ([Agent Skills](https://www.anthropic.com/engineering/equipping-agents-for-the-real-world-with-agent-skills)).
+- Separate the agent doing the work from the agent judging it ([Harness design for long-running application development](https://www.anthropic.com/engineering/harness-design-long-running-apps)).
+
+More detail and the full pattern map: [docs/patterns.md](docs/patterns.md).
+
+## Ticket status follows the work
+
+| Moment | Linear / Jira status (configurable) |
+| --- | --- |
+| You approve the plan (Gate 1) | **In Progress** (`MUKI_STATUS_START`) |
+| PR opened (Gate 2) | **In Review** (`MUKI_STATUS_REVIEW`) |
+| PR merged (Gate 3) | **QA** (`MUKI_STATUS_MERGED`) |
+| Deploy verified | optional, e.g. **Done** (`MUKI_STATUS_DONE`) |
+| Deploy failed | optional, e.g. **Blocked** (`MUKI_STATUS_FAILED`) |
+
+Names must match your board's columns; set one to `""` to skip it, or `MUKI_TICKET_STATUS=0` to turn syncing off. Changes are logged in `~/mukiflow/state/ticket-status.log`.
+
+**How muKIflow talks to Linear and Jira:**
+
+| Way | Used for | Why |
+| --- | --- | --- |
+| **API** with your personal key (`config.env`) | Pickup, ticket snapshot, comments, gate replies, status moves, creating approved tickets | Reliable, fast, testable, no tokens; agents never see the key |
+| **MCP** (Linear MCP in core, Atlassian plugin in `--with=jira`) | Your own Claude sessions; agents' fallback when no key is set | Convenient for chatting about tickets |
+| **Browser automation** | Not used for tickets | Breaks when the UI changes, needs a logged-in browser and acts on live systems - the API does the same job safely |
+
 ## Tickets in, tickets out - always your decision
 
 **PR titles carry the ticket key**, in your team's format: `MUKI_PR_TITLE="{ticket} {title}"` (default) gives `JUN-123 Add rate limit`; `"[{ticket}] {title}"`, `"{ticket}: {title}"` or `"feat({ticket}): {title}"` work too. Branches (`mukiflow/JUN-123`) and commits carry the key, so Linear and Jira link the PR automatically.

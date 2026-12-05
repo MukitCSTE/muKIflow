@@ -1,7 +1,7 @@
 # TICKET-ID Short title
 
 risk: low | medium | high - one sentence why
-mode: single | parallel
+mode: single | parallel - one sentence why (single is the default: one agent, this playbook, steps in order)
 
 ## Goal
 One or two sentences: what changes for the user or system, and why.
@@ -11,6 +11,12 @@ One or two sentences: what changes for the user or system, and why.
 
 ## Acceptance criteria
 - [ ] Checkable criterion (test, command or observable behavior)
+
+## Definition of done
+5-10 checks specific to this ticket, each verifiable with evidence, never opinion:
+- [ ] `npm test -- orders` passes (command)
+- [ ] GET /orders returns 429 after 100 requests/min (test or curl output)
+- [ ] README documents the new RATE_LIMIT variable (file:line)
 
 ## Steps
 1. What to change | role: backend-dev | skill: add-feature | group: A | verify: npm test

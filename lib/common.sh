@@ -227,6 +227,37 @@ ticket_create() {  # ticket_create PROJECT TYPE(bug|feature|task) TITLE BODY LAB
       jq -r '.data.issueCreate.issue.identifier // empty' 2>/dev/null
   fi
 }
+# ticket_status TICKET STAGE  (stage: start | review | merged | done | failed) -> moves the ticket to the
+# status name configured for that stage (MUKI_STATUS_<STAGE>). Empty name or MUKI_TICKET_STATUS=0: nothing happens.
+ticket_status() {
+  [ "${MUKI_TICKET_STATUS:-1}" = 1 ] && ticket_api_ready || return 0
+  local t="$1" want
+  case "$2" in
+    start)  want="${MUKI_STATUS_START-In Progress}" ;;
+    review) want="${MUKI_STATUS_REVIEW-In Review}" ;;
+    merged) want="${MUKI_STATUS_MERGED-QA}" ;;
+    done)   want="${MUKI_STATUS_DONE-}" ;;
+    failed) want="${MUKI_STATUS_FAILED-}" ;;
+    *) return 0 ;;
+  esac
+  [ -n "$want" ] || return 0
+  if [ "$MUKI_TICKET_SOURCE" = jira ]; then
+    local id
+    id="$(jira GET "/rest/api/2/issue/$t/transitions" 2>/dev/null | jq -r --arg w "$want" \
+      '[.transitions[]? | select((.to.name // "" | ascii_downcase) == ($w | ascii_downcase) or (.name | ascii_downcase) == ($w | ascii_downcase))][0].id // empty' 2>/dev/null)"
+    [ -n "$id" ] || { echo "$(now) $t: no Jira transition to '$want'" >> "$MUKI_STATE/ticket-status.log"; return 0; }
+    jira POST "/rest/api/2/issue/$t/transitions" "$(jq -nc --arg i "$id" '{transition:{id:$i}}')" >/dev/null 2>&1 || true
+  else
+    local info iid cur sid
+    info="$(linear 'query($i:String!){issue(id:$i){id state{name} team{states{nodes{id name}}}}}' "$(jq -nc --arg i "$t" '{i:$i}')" 2>/dev/null)"
+    iid="$(jq -r '.data.issue.id // empty' <<<"$info" 2>/dev/null)"; cur="$(jq -r '.data.issue.state.name // empty' <<<"$info" 2>/dev/null)"
+    sid="$(jq -r --arg w "$want" '[.data.issue.team.states.nodes[]? | select((.name | ascii_downcase) == ($w | ascii_downcase))][0].id // empty' <<<"$info" 2>/dev/null)"
+    [ -n "$iid" ] && [ -n "$sid" ] || { echo "$(now) $t: no Linear status '$want'" >> "$MUKI_STATE/ticket-status.log"; return 0; }
+    [ "$(printf '%s' "$cur" | tr '[:upper:]' '[:lower:]')" = "$(printf '%s' "$want" | tr '[:upper:]' '[:lower:]')" ] && return 0
+    linear 'mutation($i:String!,$s:String!){issueUpdate(id:$i,input:{stateId:$s}){success}}' "$(jq -nc --arg i "$iid" --arg s "$sid" '{i:$i,s:$s}')" >/dev/null 2>&1 || true
+  fi
+  echo "$(now) $t -> $want" >> "$MUKI_STATE/ticket-status.log"
+}
 ticket_comment_now() { MUKI_TICKET_COMMENTS=1 ticket_comment "$@"; }
 
 # ---------------------------------------------------------------- gates
