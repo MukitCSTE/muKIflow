@@ -133,6 +133,9 @@ check "local reviewer applied"       test -f .mukiflow/runs/ENG-1-review-perf.md
 check "security skipped (low risk)"  test ! -f .mukiflow/runs/ENG-1-review-security.md
 check "branch pushed"                git ls-remote --exit-code --heads "$W/origin.git" mukiflow/ENG-1
 check "PR opened"                    grep -q "pr create" "$GH_LOG"
+check "PR title has ticket key"      grep -q -- "--title ENG-1 Add hello " "$GH_LOG"
+check "Gate 1 shows execution path"  grep -q "Execution path: single playbook: 1 builder" "$W/run1.log"
+check "follow-up draft queued"       jq -e '.source == "ENG-1" and .project == "ENG"' "$MH/state/ticket-drafts/draft-ENG-1-1.meta"
 check "PR body has reviews + checks" bash -c "grep -q 'review-perf' .mukiflow/runs/ENG-1-pr.md && grep -q 'Automated checks' .mukiflow/runs/ENG-1-pr.md"
 check "status pr-open"               test "$(cat "$MH/state/ENG-1.status")" = pr-open
 check "memory lesson saved"          grep -q "stub lesson" "$HOME/mukiflow-memory/repos/repo/index.md"
@@ -154,6 +157,7 @@ check "exits 0"                      test "$rc" = 0
 check "group A built"                test -f "$WT2/group-A.txt"
 check "group B built"                test -f "$WT2/group-B.txt"
 check "group worktrees cleaned"      test ! -d "$WT2-A"
+check "Gate 1 shows parallel path"   grep -q "Execution path: parallel: 2 agents in separate worktrees (groups A B), roles: devops-dev ui-dev - infra and UI are independent" "$W/run2.log"
 check "devops + ui specialists used" bash -c "grep -q 'group A -> devops-dev' '$W/run2.log' && grep -q 'group B -> ui-dev' '$W/run2.log'"
 check "security reviewer ran (medium risk)" test -f .mukiflow/runs/ENG-2-review-security.md
 check "builder denied cloud MCPs"   grep -q "^builder.* --disallowedTools mcp__azure," "$STUB_LOG.flags"
@@ -170,7 +174,7 @@ check "status escalated"             test "$(cat "$MH/state/ENG-3.status")" = es
 
 # ------------------------------------------------------------------ unattended gates
 section "unattended: gates via mukiflow-approve and Linear comment"
-LINEAR_API_KEY=lin_test MUKI_LINEAR_COMMENTS=1 MUKI_NONINTERACTIVE=1 mukiflow-run ENG-4 > "$W/run4.log" 2>&1 &
+MUKI_PR_TITLE="[{ticket}] {title}" LINEAR_API_KEY=lin_test MUKI_LINEAR_COMMENTS=1 MUKI_NONINTERACTIVE=1 mukiflow-run ENG-4 > "$W/run4.log" 2>&1 &
 p4=$!
 check "waits at plan gate"           wait_for 30 grep -qx waiting-plan "$MH/state/ENG-4.status"
 check "approve lists ticket"         bash -c "mukiflow-approve | grep -q 'ENG-4  waiting at gate .plan.'"
@@ -185,6 +189,36 @@ check "plan posted to Linear"        grep -q "linear-comment" "$NOTIFY_LOG"
 check "Linear snapshot for agents"   grep -q "Linear desc" .mukiflow/runs/ENG-4-ticket.md
 check "snapshot replaces ticket MCP" grep -q "Ticket text (snapshot from Linear)" "$STUB_LOG"
 check "agents never get credentials" test ! -f "$STUB_LOG.leak"
+check "custom PR title format"       grep -q -- "--title \[ENG-4\] Add hello " "$GH_LOG"
+
+# ------------------------------------------------------------------ ticket drafts: the human decides before anything is created
+section "mukiflow-ticket"
+export LINEAR_API_KEY=lin_test MUKI_REPOS="ENG=$W/repo"
+printf 'c\n' > "$W/t1"
+MUKI_TTY="$W/t1" mukiflow-ticket "Login button does nothing on Safari" > "$W/ticket1.log" 2>&1
+check "draft shown before creating"  grep -q "Suggestion: new" "$W/ticket1.log"
+check "related ticket found"         grep -q "ENG-7 Login broken" "$W/ticket1.log"
+check "created after human said c"   grep -q "linear-create Login button does nothing on Safari labels=\[\"label-bug\"\]" "$NOTIFY_LOG"
+check "project from repo mapping"    grep -q "Created ENG-500" "$W/ticket1.log"
+check "ticket writer has no MCP"     grep -q "^ticket-writer --disallowedTools mcp__\*" "$STUB_LOG.flags"
+n0="$(grep -c linear-create "$NOTIFY_LOG")"
+STUB_TICKET_REC="update ENG-7" MUKI_NONINTERACTIVE=1 mukiflow-ticket "Login is broken again" > "$W/ticket2.log" 2>&1
+D2="$(sed -n 's/^Draft \(draft-[^ ]*\) waits.*/\1/p' "$W/ticket2.log")"
+check "unattended: only a draft"     test "$(grep -c linear-create "$NOTIFY_LOG")" = "$n0"
+check "draft listed"                 bash -c "mukiflow-ticket --list | grep -q '$D2'"
+check "approve shows drafts"         bash -c "mukiflow-approve | grep -q 'ticket draft(s) waiting'"
+mukiflow-ticket --decide "$D2" u ENG-7 > "$W/ticket3.log" 2>&1
+check "added to existing ticket"     grep -q "Added to ENG-7" "$W/ticket3.log"
+check "comment posted, no new ticket" bash -c "test \"\$(grep -c linear-create '$NOTIFY_LOG')\" = '$n0' && grep -q linear-comment '$NOTIFY_LOG'"
+mukiflow-ticket --decide draft-ENG-1-1 n > "$W/ticket4.log" 2>&1
+check "discarded, nothing sent"      bash -c "grep -q Discarded '$W/ticket4.log' && test \"\$(grep -c linear-create '$NOTIFY_LOG')\" = '$n0'"
+check "decisions archived"           test -f "$MH/state/ticket-drafts/done/$D2.done"
+printf 'c\n' > "$W/t5"
+STUB_TICKET_TYPE=feature MUKI_TICKET_SOURCE=jira JIRA_BASE_URL=https://acme.atlassian.test JIRA_EMAIL=me@acme.test JIRA_API_TOKEN=jt \
+  MUKI_TTY="$W/t5" mukiflow-ticket --project PAY "Export orders as CSV" > "$W/ticket5.log" 2>&1
+check "Jira: feature -> Story"       grep -q "jira-create Login button does nothing on Safari type=Story" "$NOTIFY_LOG"
+check "Jira: new key shown"          grep -q "Created PAY-77" "$W/ticket5.log"
+unset LINEAR_API_KEY MUKI_REPOS
 
 # ------------------------------------------------------------------ Jira as ticket source
 section "Jira: snapshot, comments, gate reply by Jira comment, JQL pickup"

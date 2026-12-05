@@ -25,7 +25,7 @@ case "$p" in
   *"Write the playbook to"*)
     f="$(path 'Write the playbook to')"; t="$(printf '%s' "$p" | sed -n 's/^Ticket \([^.]*\)\..*/\1/p')"
     if [ "${STUB_MODE:-single}" = parallel ]; then
-      printf '# %s Add files\nrisk: medium\nmode: parallel\n## Steps\n1. infra | role: devops-dev | skill: terraform-change | group: A | verify: ls\n2. ui | role: ui-dev | skill: ui-change | group: B | verify: ls\n' "$t" > "$f"
+      printf '# %s Add files\nrisk: medium\nmode: parallel - infra and UI are independent\n## Steps\n1. infra | role: devops-dev | skill: terraform-change | group: A | verify: ls\n2. ui | role: ui-dev | skill: ui-change | group: B | verify: ls\n' "$t" > "$f"
     else
       printf '# %s Add hello\nrisk: low\nmode: single\n## Steps\n1. add hello | role: backend-dev | skill: add-feature | group: A | verify: ls\n' "$t" > "$f"
     fi ;;
@@ -37,7 +37,11 @@ case "$p" in
     f="$(path 'Write your findings to')"; v="${STUB_VERDICT:-PASS}"
     case "$f" in *-review-security.md) v="${STUB_SEC_VERDICT:-PASS}" ;; esac
     printf 'Findings: none\nVERDICT: %s\n' "$v" > "$f" ;;
-  *"is done. Memory index"*) printf '\n## Lessons\n- stub lesson\n' >> "$(path 'Memory index:')" ;;
+  *"is done. Memory index"*) printf '\n## Lessons\n- stub lesson\n' >> "$(path 'Memory index:')"
+    q="$(path 'Drafts folder:')"; t="$(printf '%s' "$p" | sed -n 's/^Ticket \([^ ]*\) is done.*/\1/p')"
+    [ -n "$q" ] && printf '{"type":"bug","title":"Flaky test in %s area","description":"Context: noticed during review","labels":["tests"],"related":[],"recommendation":"new","reason":"out of scope"}\n' "$t" > "$q/draft-$t-1.json" ;;
+  *"Write the ticket draft to"*)
+    printf '{"type":"%s","title":"Login button does nothing on Safari","description":"## Steps\\n1. open login","labels":["auth"],"related":[{"id":"ENG-7","title":"Login broken","why":"same area"}],"recommendation":"%s","reason":"stub"}\n' "${STUB_TICKET_TYPE:-bug}" "${STUB_TICKET_REC:-new}" > "$(path 'Write the ticket draft to')" ;;
   *"Write the diagnosis to"*) printf '# fix\n## Steps\n1. fix test | role: backend-dev | skill: fix-bug | group: A | verify: ls\nCLASS: %s\n' "${STUB_CLASS:-big}" > "$(path 'Write the diagnosis to')" ;;
   *"Write your replies to"*) echo "done: renamed variable" > "$(path 'Write your replies to')"; echo "renamed $RANDOM" > renamed.txt; commit "review fix" ;;
   *"Write one line to"*) echo "SCORE: 8 - close to reference" > "$(path 'Write one line to')" ;;
@@ -72,6 +76,7 @@ case "$url" in
     case "$method $url" in
       "GET "*/search/jql*) echo "jira-search $url" >> "$NOTIFY_LOG"; cat "$CURL_DIR/jira-search.json" 2>/dev/null || echo '{"issues":[]}' ;;
       "GET "*/myself) echo '{"accountId":"me-1"}' ;;
+      "POST "*/rest/api/2/issue) echo "jira-create $(printf '%s' "$data" | jq -r '.fields.summary') type=$(printf '%s' "$data" | jq -r '.fields.issuetype.name')" >> "$NOTIFY_LOG"; echo '{"key":"PAY-77"}' ;;
       "POST "*/comment) echo "jira-comment $(printf '%s' "$data" | jq -r .body | head -n 1)" >> "$NOTIFY_LOG"; echo '{"id":"1"}' ;;
       "GET "*"/comment?maxResults=0") echo '{"total":0}' ;;
       "GET "*/comment*) cat "$CURL_DIR/jira-comments.json" 2>/dev/null || echo '{"comments":[]}' ;;
@@ -81,6 +86,10 @@ case "$url" in
   *linear*)
     q="$(printf '%s' "$data" | jq -r .query)"
     case "$q" in
+      *"issues(first:100"*) echo '{"data":{"issues":{"nodes":[{"identifier":"ENG-7","title":"Login broken"}]}}}' ;;
+      *"teams(filter"*) echo '{"data":{"teams":{"nodes":[{"id":"team-1"}]}}}' ;;
+      *issueLabels*) echo '{"data":{"issueLabels":{"nodes":[{"id":"label-bug"}]}}}' ;;
+      *issueCreate*) echo "linear-create $(printf '%s' "$data" | jq -r '.variables.i.title') labels=$(printf '%s' "$data" | jq -c '.variables.i.labelIds')" >> "$NOTIFY_LOG"; echo '{"data":{"issueCreate":{"success":true,"issue":{"identifier":"ENG-500","url":"u"}}}}' ;;
       *assignedIssues*) cat "$CURL_DIR/issues.json" 2>/dev/null || echo '{"data":{"viewer":{"assignedIssues":{"nodes":[]}}}}' ;;
       *"identifier title description"*) echo '{"data":{"issue":{"identifier":"ENG-4","title":"Linear title","description":"Linear desc","url":"u","priority":2,"labels":{"nodes":[]},"relations":{"nodes":[]},"comments":{"nodes":[]}}}}' ;;
       *comments*) cat "$CURL_DIR/comments.json" 2>/dev/null || echo '{"data":{"issue":{"comments":{"nodes":[]}}}}' ;;

@@ -5,7 +5,7 @@ authors:
   - family-names: "Khan"
     given-names: "MD Mukit"
 license: MIT
-version: 0.3.0
-date-released: 2026-12-05
+version: 0.4.0
+date-released: 2026-12-06
 repository-code: "https://github.com/MukitCSTE/muKIflow"
 keywords: [claude-code, ai-agents, agentic-workflow, sdlc, devops, sre, human-in-the-loop]

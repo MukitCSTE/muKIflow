@@ -26,6 +26,8 @@ if [ "$#" -eq 0 ]; then
       echo "    answer: mukiflow-approve $t $g y | n | c \"what to change\"";;
     esac
   done
+  nd="$(find "$MUKI_STATE/ticket-drafts" -maxdepth 1 -name '*.json' 2>/dev/null | wc -l | tr -d ' ')"
+  [ "$nd" -gt 0 ] && { found=1; echo "$nd ticket draft(s) waiting: mukiflow-ticket --review   (list: mukiflow-ticket --list)"; }
   [ "$found" = 1 ] || echo "Nothing is waiting for you."
   exit 0
 fi

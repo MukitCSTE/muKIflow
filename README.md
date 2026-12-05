@@ -161,11 +161,34 @@ mukiflow-status --live      # live feed of every agent's tool calls
 | `mukiflow-eval` | Replay past tickets to catch regressions after prompt/model/plugin changes |
 | `mukiflow-checks` | The deterministic checks on their own |
 | `mukiflow-doctor` | Health check: logins, tools, MCP load, config, repos |
+| `mukiflow-ticket "<description>"` | Draft a bug / feature / task ticket from a sentence, check open tickets for duplicates; **you** choose: create new, add to an existing ticket, edit or discard. Nothing reaches Linear or Jira before that. `--list`, `--review`, `--decide` |
 | `mukiflow-learn` | Draft new skills and rules from repeated lessons (`--git N` mines history); you approve |
 | `mukiflow-stop` | Kill switch (`--resume`) |
 | `mukiflow-update` | Pull the latest kit and re-run setup; your files are kept |
 
 Inside Claude Code (plugin): `/mukiflow:status`, `/mukiflow:approve`, `/mukiflow:report`, `/mukiflow:plan`, `/mukiflow:verify`, `/mukiflow:doctor`, `/mukiflow:learn`.
+
+## Tickets in, tickets out - always your decision
+
+**PR titles carry the ticket key**, in your team's format: `MUKI_PR_TITLE="{ticket} {title}"` (default) gives `JUN-123 Add rate limit`; `"[{ticket}] {title}"`, `"{ticket}: {title}"` or `"feat({ticket}): {title}"` work too. Branches (`mukiflow/JUN-123`) and commits carry the key, so Linear and Jira link the PR automatically.
+
+**You see the execution path at Gate 1**, before any code: `single playbook: 1 builder in order, roles: backend-dev` or `parallel: 2 agents in separate worktrees (groups A B), roles: devops-dev ui-dev - infra and UI are independent`. The planner gives the reason; you can send it back if you disagree.
+
+**New tickets are drafted, never created behind your back:**
+
+```text
+$ mukiflow-ticket "Login button does nothing on Safari"
+Type:   bug
+Title:  Login button does nothing on Safari
+## Steps to reproduce ... ## Expected ... ## Actual ... ## Suspected area: web/src/auth/LoginButton.tsx
+Related open tickets:
+  - JUN-7 Login broken (same area)
+Suggestion: update JUN-7 - looks like the same problem
+Create new [c] / add to existing ticket [u KEY] / edit [e] / discard [n] / later [l]? u JUN-7
+Added to JUN-7 as a comment.
+```
+
+Agents also draft **follow-up tickets** for out-of-scope problems they notice during a run (max 3, `MUKI_FOLLOWUP_DRAFTS=1`). They wait in `mukiflow-ticket --review` and `mukiflow-approve` until you decide.
 
 ## Extend it - add anything without forking
 

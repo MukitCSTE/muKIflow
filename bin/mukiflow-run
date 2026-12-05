@@ -52,6 +52,22 @@ escalate() { notify "$T needs you: $1"; ticket_comment "$T" "MUKIFLOW needs a hu
 link_graph() { [ -d "$REPO/graphify-out" ] && [ ! -e "$1/graphify-out" ] && ln -s "$REPO/graphify-out" "$1/graphify-out"; return 0; }
 step_lines() { grep -E '^[0-9]+\.' "$PLAN" || true; }
 roles_in_plan() { step_lines | sed -n 's/.*role: *\([a-z0-9-]*\).*/\1/p' | sort -u; }
+execution_path() {  # one line for the human: single playbook or parallel agents, with roles and the planner's reason
+  local m g n why
+  m="$(grep -m1 -iE '^mode:' "$PLAN" | awk '{print tolower($2)}' || true)"; [ -n "$m" ] || m=single
+  g="$(step_lines | sed -n 's/.*group: *\([A-Za-z0-9]*\).*/\1/p' | sort -u | head -n 3 | tr '\n' ' ')"
+  n="$(echo "${g:-A}" | wc -w | tr -d ' ')"; [ "$n" -gt 1 ] || m=single
+  why="$(grep -m1 -iE '^mode:' "$PLAN" | sed -E 's/^[^-]*-? *//' || true)"
+  if [ "$m" = parallel ]; then printf 'parallel: %s agents in separate worktrees (groups %s), roles: %s' "$n" "$(echo $g)" "$(roles_in_plan | tr "\n" " " | sed "s/ *$//")"
+  else printf 'single playbook: 1 builder in order, roles: %s' "$(roles_in_plan | tr "\n" " " | sed "s/ *$//")"; fi
+  [ -n "$why" ] && printf -- ' - %s' "$why"; true
+}
+pr_title() {  # MUKI_PR_TITLE template: {ticket} and {title}; the ticket key is never doubled
+  local t; t="$( { grep -m1 '^# ' "$PLAN" || true; } | sed 's/^# *//')"
+  t="$(printf '%s' "$t" | sed -E "s/^\[?$T\]?[:]?[[:space:]]*//")"; [ -n "$t" ] || t="$T"
+  local f="${MUKI_PR_TITLE:-{ticket\} {title\}}"
+  f="${f//\{ticket\}/$T}"; printf '%s' "${f//\{title\}/$t}"
+}
 specialists() { local r; for r in "$@"; do find_file roles/specialists "$r.md"; done; }
 body_of() { sed '1,/^$/d' "$1"; }          # reviewer files: header lines, blank line, prompt
 header() { sed -n "s/^$2: *//p" "$1" | head -n 1; }
@@ -94,7 +110,8 @@ else
     ticket_comment "$T" "**MUKIFLOW plan**
 
 $(cat "$PLAN")"
-    d="$(gate "$T" plan "$RUNS" "Plan: $(grep -m1 '^# ' "$PLAN" | sed 's/^# *//') ($(grep -m1 -i '^risk:' "$PLAN" || echo 'risk: ?'), $(grep -m1 -i '^mode:' "$PLAN" || echo 'mode: single'))")"
+    say "Execution path: $(execution_path)"
+    d="$(gate "$T" plan "$RUNS" "Plan: $(grep -m1 '^# ' "$PLAN" | sed 's/^# *//') ($(grep -m1 -i '^risk:' "$PLAN" || echo 'risk: ?')). Path: $(execution_path)")"
     case "$d" in
       y|Y|yes) note gate1 approved; break ;;
       e|E)     "${EDITOR:-nano}" "$PLAN" <&3 >/dev/tty; note gate1 edited; break ;;
@@ -225,7 +242,7 @@ sed -n '1,40p' "$REVIEW" >&2
 d="$(gate "$T" pr "$RUNS" "Reviews passed. $LINES changed lines on $BR.")"
 case "$d" in y|Y|yes) note gate2 approved ;; *) stop stopped gate2 "Stopped. Work kept in $WT on $BR" ;; esac
 
-TITLE="$( { grep -m1 '^# ' "$PLAN" || true; } | sed 's/^# *//')"; [ -n "$TITLE" ] || TITLE="$T"
+TITLE="$(pr_title)"
 BODY="$RUNS/$T-pr.md"
 {
   echo "Ticket: $T"; echo
@@ -248,8 +265,18 @@ ticket_comment "$T" "MUKIFLOW opened a PR: $PR_URL"
 
 # ============================================================ 7. memory + proposals
 say "7. Memory keeper ($MODEL_MEMORY) saves lessons and proposes skill/rule updates"
+FQ="$MUKI_STATE/ticket-drafts"; mkdir -p "$FQ"; FOLLOW=""
+[ "${MUKI_FOLLOWUP_DRAFTS:-1}" = 1 ] && FOLLOW=" Drafts folder: $FQ - name files draft-$T-<n>.json; format: $(find_file roles ticket-writer.md)."
 run_agent memory "$MODEL_MEMORY" 10 "Read,Edit,Write" "$REPO" "$RUNS/$T-memory.json" \
-  "Ticket $T is done. Memory index: $MEM/index.md. Proposals file: $MUKI_MEMORY/proposals.md. Playbook: $PLAN. Reviews: $RUNS/$T-review*.md. Update the memory index as your rules say."
+  "Ticket $T is done. Memory index: $MEM/index.md. Proposals file: $MUKI_MEMORY/proposals.md. Playbook: $PLAN. Reviews: $RUNS/$T-review*.md. Update the memory index as your rules say.$FOLLOW"
+nf=0
+for f in "$FQ"/draft-"$T"-*.json; do
+  [ -f "$f" ] && [ ! -f "${f%.json}.meta" ] || continue
+  if jq -e '.title and .description' "$f" >/dev/null 2>&1; then
+    jq -nc --arg p "${T%%-*}" --arg r "$REPO" --arg s "$T" '{project:$p, repo:$r, source:$s}' > "${f%.json}.meta"; nf=$((nf+1))
+  else rm -f "$f"; fi
+done
+[ "$nf" -gt 0 ] && notify "$T: $nf follow-up ticket draft(s) wait for your decision: mukiflow-ticket --review"
 ( cd "$MUKI_MEMORY" 2>/dev/null && git rev-parse -q --git-dir >/dev/null 2>&1 \
     && git add -A . >/dev/null 2>&1 && git commit -qm "memory: $NAME $T" >/dev/null 2>&1 ) || true
 note memory updated

@@ -188,6 +188,47 @@ ticket_assigned() {
   fi | jq -sc 'sort_by(if .priority == 0 then 9 else .priority end) | .[]'
 }
 
+# ---------------------------------------------------------------- creating tickets (only after a human chose it in mukiflow-ticket)
+ticket_project_for_repo() {  # the team / project key mapped to a repo path in MUKI_REPOS
+  local r="$1" pair
+  for pair in ${MUKI_REPOS:-}; do
+    case "$pair" in *=*) [ "$(cd "${pair#*=}" 2>/dev/null && pwd -P)" = "$(cd "$r" 2>/dev/null && pwd -P)" ] && { echo "${pair%%=*}"; return 0; } ;; esac
+  done
+  return 1
+}
+ticket_open_list() {  # ticket_open_list PROJECT -> "- KEY: title" lines (latest 100 open)
+  if [ "$MUKI_TICKET_SOURCE" = jira ]; then
+    local jql="project = \"$1\" AND statusCategory != Done ORDER BY updated DESC"
+    jira GET "/rest/api/3/search/jql?jql=$(jq -rn --arg j "$jql" '$j|@uri')&fields=summary&maxResults=100" |
+      jq -r '.issues[]? | "- \(.key): \(.fields.summary)"' 2>/dev/null
+  else
+    linear 'query($k:String!){issues(first:100, orderBy:updatedAt, filter:{team:{key:{eq:$k}}, state:{type:{nin:["completed","canceled"]}}}){nodes{identifier title}}}' \
+      "$(jq -nc --arg k "$1" '{k:$k}')" | jq -r '.data.issues.nodes[]? | "- \(.identifier): \(.title)"' 2>/dev/null
+  fi
+}
+ticket_create() {  # ticket_create PROJECT TYPE(bug|feature|task) TITLE BODY LABELS(csv) -> prints the new key
+  local p="$1" type="$2" title="$3" body="$4" labels="${5:-}"
+  if [ "$MUKI_TICKET_SOURCE" = jira ]; then
+    local it
+    case "$type" in bug) it="${MUKI_JIRA_TYPE_BUG:-Bug}" ;; feature) it="${MUKI_JIRA_TYPE_FEATURE:-Story}" ;; *) it="${MUKI_JIRA_TYPE_TASK:-Task}" ;; esac
+    jira POST /rest/api/2/issue "$(jq -nc --arg p "$p" --arg s "$title" --arg d "$body" --arg t "$it" --arg l "$labels" \
+      '{fields:{project:{key:$p}, summary:$s, description:$d, issuetype:{name:$t}, labels:($l | split(",") | map(select(length>0) | gsub(" ";"-")))}}')" |
+      jq -r '.key // empty' 2>/dev/null
+  else
+    local team ids="[]" l id
+    team="$(linear 'query($k:String!){teams(filter:{key:{eq:$k}}){nodes{id}}}' "$(jq -nc --arg k "$p" '{k:$k}')" | jq -r '.data.teams.nodes[0].id // empty' 2>/dev/null)"
+    [ -n "$team" ] || return 1
+    for l in $(printf '%s' "$type,$labels" | tr ',' ' '); do   # attach labels that already exist in Linear (Bug, Feature, ...)
+      id="$(linear 'query($n:String!){issueLabels(filter:{name:{eqIgnoreCase:$n}}){nodes{id}}}' "$(jq -nc --arg n "$l" '{n:$n}')" | jq -r '.data.issueLabels.nodes[0].id // empty' 2>/dev/null)"
+      [ -n "$id" ] && ids="$(jq -c --arg i "$id" '. + [$i] | unique' <<<"$ids")"
+    done
+    linear 'mutation($i:IssueCreateInput!){issueCreate(input:$i){success issue{identifier url}}}' \
+      "$(jq -nc --arg t "$team" --arg s "$title" --arg d "$body" --argjson l "$ids" '{i:{teamId:$t, title:$s, description:$d, labelIds:$l}}')" |
+      jq -r '.data.issueCreate.issue.identifier // empty' 2>/dev/null
+  fi
+}
+ticket_comment_now() { MUKI_TICKET_COMMENTS=1 ticket_comment "$@"; }
+
 # ---------------------------------------------------------------- gates
 # gate TICKET NAME RUNS_DIR SUMMARY -> prints decision: y | n | e | c <text>
 gate() {
@@ -269,7 +310,7 @@ run_agent() {
   sysf="$RUNS/.system-$T-$label-$$.md"; printf '%s\n' "$sys" > "$sysf"
   # token hygiene: roles that need no ticket, browser or docs tools do not load any MCP tools
   case "$label" in
-    memory|judge|diagnose|learn|onboard|plan-review|tester|review-security|review-api-contract|graphify) extra="--disallowedTools mcp__*" ;;
+    memory|judge|diagnose|learn|onboard|plan-review|tester|review-security|review-api-contract|graphify|ticket-writer) extra="--disallowedTools mcp__*" ;;
     # cloud MCPs can change live resources: for your own sessions, never for pipeline agents
     *) extra="--disallowedTools ${MUKI_AGENT_DENY_MCP:-mcp__azure,mcp__azure-devops,mcp__plugin_azure_azure,mcp__ms365}" ;;
   esac

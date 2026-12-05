@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+# mukiflow-ticket: turn a description into a Linear / Jira ticket draft. A human decides before anything is sent.
+#   mukiflow-ticket "Login button does nothing on Safari"   draft from a description (asks you: create / add to existing / edit / discard)
+#   mukiflow-ticket --project JUN "..."                     team (Linear) or project (Jira) key; default: MUKI_TICKET_PROJECT or the MUKI_REPOS key of this repo
+#   mukiflow-ticket --list                                  drafts waiting for a decision (also follow-ups agents noticed during runs)
+#   mukiflow-ticket --review [DRAFT]                        decide on waiting drafts one by one
+#   mukiflow-ticket --decide DRAFT c|u KEY|n                decide without prompts: c = create new, u KEY = add to existing ticket, n = discard
+set -euo pipefail
+MUKI_HOME="${MUKI_HOME:-$HOME/mukiflow}"
+# shellcheck source=../lib/common.sh
+. "$MUKI_HOME/lib/common.sh"
+no_api_key
+Q="$MUKI_STATE/ticket-drafts"; mkdir -p "$Q"
+REPO="$(git rev-parse --show-toplevel 2>/dev/null || echo "")"
+
+show() {  # show DRAFT_JSON
+  jq -r '"Type:   \(.type)",
+         "Title:  \(.title)",
+         "Labels: \((.labels // []) | join(", "))",
+         "", (.description // ""), "",
+         (if ((.related // []) | length) > 0 then "Related open tickets:", ((.related // [])[] | "  - \(.id) \(.title // "") (\(.why // ""))") else "Related open tickets: none found" end),
+         "", "Suggestion: \(.recommendation // "new") - \(.reason // "")"' "$1"
+}
+decide() {  # decide DRAFT c|u KEY|n
+  local f="$Q/$1.json" meta="$Q/$1.meta" d="$2" key="${3:-}" p type title body labels new
+  [ -f "$f" ] || { echo "No draft $1. See: mukiflow-ticket --list"; return 1; }
+  p="$(jq -r '.project // empty' "$meta" 2>/dev/null)"
+  type="$(jq -r '.type // "task"' "$f")"; title="$(jq -r '.title' "$f")"; labels="$(jq -r '(.labels // []) | join(",")' "$f")"
+  body="$(jq -r '.description' "$f")
+
+_Drafted by muKIflow, approved by a human before creation.$(jq -r '.source // empty | if . != "" then " Noticed while working on " + . + "." else "" end' "$meta")_"
+  case "$d" in
+    c|C)
+      [ -n "$p" ] || { echo "No project key for this draft. Use --project KEY or set MUKI_TICKET_PROJECT."; return 1; }
+      new="$(ticket_create "$p" "$type" "$title" "$body" "$labels" || true)"
+      [ -n "$new" ] || { echo "Creating the ticket failed (check the API key and project key $p). Draft kept: $1"; return 1; }
+      echo "Created $new: $title"; jq -nc --arg n "$new" --arg t "$(now)" '{decision:"created", ticket:$n, at:$t}' > "$Q/$1.done" ;;
+    u|U)
+      [ -n "$key" ] || { echo "Which ticket? mukiflow-ticket --decide $1 u KEY-123"; return 1; }
+      ticket_comment_now "$key" "**Related report (added by muKIflow after human review)**
+
+**$title**
+
+$body"
+      echo "Added to $key as a comment."; jq -nc --arg n "$key" --arg t "$(now)" '{decision:"added", ticket:$n, at:$t}' > "$Q/$1.done" ;;
+    n|N) echo "Discarded $1."; jq -nc --arg t "$(now)" '{decision:"discarded", at:$t}' > "$Q/$1.done" ;;
+    *) echo "Decision must be c, u KEY or n."; return 1 ;;
+  esac
+  mkdir -p "$Q/done"; mv "$f" "$meta" "$Q/$1.done" "$Q/done/" 2>/dev/null || true
+}
+review() {  # review DRAFT - interactive
+  local a key
+  while :; do
+    echo; echo "==== draft $1 ===="; show "$Q/$1.json"; echo
+    printf 'Create new [c] / add to existing ticket [u KEY] / edit [e] / discard [n] / later [l]? ' >&2
+    read -r a key <&3 || a=l
+    case "$a" in
+      e|E) "${EDITOR:-nano}" "$Q/$1.json" <&3 >/dev/tty; jq -e . "$Q/$1.json" >/dev/null || echo "The draft is no longer valid JSON - fix it before deciding." ;;
+      l|L|"") echo "Kept for later: mukiflow-ticket --review $1"; return 0 ;;
+      *) decide "$1" "$a" "$key" && return 0 ;;
+    esac
+  done
+}
+waiting() { find "$Q" -maxdepth 1 -name '*.json' 2>/dev/null | sort | while read -r f; do basename "$f" .json; done; }
+
+case "${1:-}" in
+  --list)
+    n=0; for id in $(waiting); do n=$((n+1)); printf '%s  [%s] %s  (%s)\n' "$id" "$(jq -r .type "$Q/$id.json")" "$(jq -r .title "$Q/$id.json")" "$(jq -r '.source // "manual"' "$Q/$id.meta" 2>/dev/null)"; done
+    [ "$n" -gt 0 ] || echo "No ticket drafts waiting."
+    exit 0 ;;
+  --decide) shift; decide "$@"; exit $? ;;
+  --review)
+    exec 3<"${MUKI_TTY:-/dev/tty}"
+    if [ -n "${2:-}" ]; then review "$2"; else for id in $(waiting); do review "$id"; done; fi
+    exit 0 ;;
+  -h|--help|"") sed -n '2,8p' "$0"; exit 0 ;;
+esac
+
+PROJECT="${MUKI_TICKET_PROJECT:-}"
+[ "${1:-}" = --project ] && { PROJECT="$2"; shift 2; }
+[ -n "$PROJECT" ] || PROJECT="$( [ -n "$REPO" ] && ticket_project_for_repo "$REPO" || true)"
+DESC="$*"
+[ -n "$DESC" ] || { echo "Describe the bug or feature: mukiflow-ticket \"...\""; exit 1; }
+ticket_api_ready || { echo "Set the $MUKI_TICKET_SOURCE API credentials in $MUKI_HOME/config.env first."; exit 1; }
+[ -n "$PROJECT" ] || { echo "Which team / project? Use --project KEY, MUKI_TICKET_PROJECT, or map this repo in MUKI_REPOS."; exit 1; }
+
+ID="draft-$(date +%Y%m%d-%H%M%S)-$$"
+# a private .mukiflow for the agent: same hooks, guard and sandbox as tickets
+M="$Q/m"; mkdir -p "$M/hooks" "$M/runs"
+cp "$MUKI_HOME/template/.mukiflow/hooks/"*.sh "$M/hooks/"
+cp "$MUKI_HOME/template/.mukiflow/claude-settings.template.json" "$M/"
+write_settings "$M" "${REPO:-$MUKI_HOME}"
+RUNS="$M/runs"
+# shellcheck disable=SC2034  # used by run_agent
+T="$ID"
+# shellcheck disable=SC2034
+MEM="$MUKI_MEMORY"
+ticket_open_list "$PROJECT" > "$RUNS/$ID-open.md" || true
+printf '%s\n' "$DESC" > "$RUNS/$ID-input.md"
+say "Ticket writer drafts a $MUKI_TICKET_SOURCE ticket for $PROJECT"
+run_agent ticket-writer "${MUKI_MODEL_TICKET:-sonnet}" 15 "Read,Glob,Grep,Write" "${REPO:-$MUKI_HOME}" "$RUNS/$ID.json" \
+  "Description to turn into a ticket: $RUNS/$ID-input.md. Open tickets in $PROJECT: $RUNS/$ID-open.md. Repo: ${REPO:-none}. Write the ticket draft to $Q/$ID.json"
+jq -e '.title and .description' "$Q/$ID.json" >/dev/null 2>&1 || { echo "No valid draft written. Try again with more detail."; rm -f "$Q/$ID.json"; exit 1; }
+jq -nc --arg p "$PROJECT" --arg r "$REPO" '{project:$p, repo:$r, source:""}' > "$Q/$ID.meta"
+if [ "${MUKI_NONINTERACTIVE:-0}" = 1 ]; then
+  show "$Q/$ID.json"; echo; echo "Draft $ID waits for you: mukiflow-ticket --review $ID  (or --decide $ID c|u KEY|n)"
+else
+  exec 3<"${MUKI_TTY:-/dev/tty}"; review "$ID"
+fi

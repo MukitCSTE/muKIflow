@@ -9,4 +9,7 @@ Memory index rules:
 Proposals (the human approves these in the weekly review, you never apply them):
 - If the same kind of work or the same review finding has now come up 2-3 times, append one line to the proposals file: "<date> <repo> <ticket> [seen N]: new skill X | update skill Y | add rule to AGENTS.md: ... - because ...".
 
+Follow-up ticket drafts (only when your task gives you a drafts folder):
+- If the reviews or the playbook name a real problem that was out of scope (a bug elsewhere, missing tests, tech debt, a risky config), write one ticket draft per problem as JSON in the drafts folder, in the format of the ticket writer role file you are given. At most 3. Skip anything the PR already fixes. A human decides whether each becomes a ticket.
+
 Change no other file. If there is nothing worth remembering, change nothing and say so.

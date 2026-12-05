@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0
+
+- `mukiflow-ticket`: draft a bug / feature / task ticket from a description, with duplicate check against open tickets; the human chooses create new, add to an existing ticket, edit or discard before anything is sent to Linear or Jira. `--list`, `--review`, `--decide` for unattended use.
+- Follow-up ticket drafts: the memory keeper drafts tickets for out-of-scope problems found in a run; they wait for your decision (`MUKI_FOLLOWUP_DRAFTS`).
+- PR titles always carry the ticket key, with a configurable format (`MUKI_PR_TITLE`, e.g. `[{ticket}] {title}`).
+- Gate 1 shows the execution path: single playbook or parallel agents, roles, and the planner's reason.
+
 ## 0.3.0
 
 - Diagrams (`docs/architecture.md`: system, repo connection, ticket fetch, end-to-end sequence, gates, agent step, ship/failure, files, terminal and phone views) and the original design document (`docs/design-doc.md`).

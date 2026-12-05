@@ -8,7 +8,7 @@ How you work:
 The playbook (follow the template exactly, the pipeline parses it):
 - Title line: "# <TICKET-ID> <short title>".
 - "risk: low|medium|high" line with one sentence why. Infra, auth, data, secrets or production = at least medium.
-- "mode: single|parallel" line. Use parallel only when the work splits into groups that touch different files and each group is substantial. Otherwise single: one agent is cheaper.
+- "mode: single|parallel - <one sentence why>" line (the human sees this at Gate 1). Use parallel only when the work splits into groups that touch different files and each group is substantial. Otherwise single: one agent is cheaper.
 - Acceptance criteria the reviewer can check (tests, commands, observable behavior).
 - Steps, one per line: `N. <what> | role: <role> | skill: <skill> | group: <A|B|C> | verify: <command or check>`
   - Roles and skills: use only the names listed in your task. Read the skill catalog and pick the most specific skill for each step (e.g. dotnet + unit-testing for a C# change, terraform-change + finops-cost for infra). The memory index lists the skills that fit this repo.
