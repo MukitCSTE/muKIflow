@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 1112" width="900" height="1112" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" role="img" aria-label="muKIflow end-to-end workflow">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#6e7681"/></marker></defs>
+<rect width="900" height="1112" rx="12" fill="#0d1117"/>
+<text x="90" y="42" fill="#f0f6fc" font-size="17" font-weight="600">Agents do the work. You decide at three gates.</text>
+<rect x="90" y="70" width="500" height="64" rx="8" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<text x="108" y="97" fill="#f0f6fc" font-size="15" font-weight="600">Ticket assigned to you</text>
+<text x="108" y="118" fill="#9198a1" font-size="12.5">Linear or Jira, label “mukiflow” – mukiflow-watch picks it up</text>
+<rect x="90" y="156" width="500" height="64" rx="8" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<text x="108" y="183" fill="#f0f6fc" font-size="15" font-weight="600">Triage agent</text>
+<text x="108" y="204" fill="#9198a1" font-size="12.5">Reads the ticket snapshot and repo memory, writes a brief</text>
+<line x1="340.0" y1="134" x2="340.0" y2="154" stroke="#6e7681" marker-end="url(#a)"/>
+<rect x="90" y="242" width="500" height="64" rx="8" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<text x="108" y="269" fill="#f0f6fc" font-size="15" font-weight="600">Planner and plan reviewer</text>
+<text x="108" y="290" fill="#9198a1" font-size="12.5">Playbook: steps, roles, skills, risk, rollback</text>
+<line x1="340.0" y1="220" x2="340.0" y2="240" stroke="#6e7681" marker-end="url(#a)"/>
+<rect x="90" y="328" width="500" height="64" rx="8" fill="#0c2d6b33" stroke="#388bfd" stroke-width="2"/>
+<text x="108" y="355" fill="#f0f6fc" font-size="15" font-weight="600">Gate 1: you approve the plan</text>
+<text x="108" y="376" fill="#9198a1" font-size="12.5">Terminal, mukiflow-approve or a ticket comment</text>
+<line x1="340.0" y1="306" x2="340.0" y2="326" stroke="#6e7681" marker-end="url(#a)"/>
+<rect x="90" y="414" width="500" height="64" rx="8" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<text x="108" y="441" fill="#f0f6fc" font-size="15" font-weight="600">Tests first</text>
+<text x="108" y="462" fill="#9198a1" font-size="12.5">Test agent writes failing tests for every acceptance criterion</text>
+<line x1="340.0" y1="392" x2="340.0" y2="412" stroke="#6e7681" marker-end="url(#a)"/>
+<rect x="90" y="500" width="500" height="64" rx="8" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<text x="108" y="527" fill="#f0f6fc" font-size="15" font-weight="600">Build in isolated worktrees</text>
+<text x="108" y="548" fill="#9198a1" font-size="12.5">Specialist agents in the OS sandbox, parallel when independent</text>
+<line x1="340.0" y1="478" x2="340.0" y2="498" stroke="#6e7681" marker-end="url(#a)"/>
+<rect x="90" y="586" width="500" height="64" rx="8" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<text x="108" y="613" fill="#f0f6fc" font-size="15" font-weight="600">Checks and independent reviews</text>
+<text x="108" y="634" fill="#9198a1" font-size="12.5">Lint, scans, policy, cost diff – code, security, reliability</text>
+<line x1="340.0" y1="564" x2="340.0" y2="584" stroke="#6e7681" marker-end="url(#a)"/>
+<rect x="90" y="672" width="500" height="64" rx="8" fill="#0c2d6b33" stroke="#388bfd" stroke-width="2"/>
+<text x="108" y="699" fill="#f0f6fc" font-size="15" font-weight="600">Gate 2: you approve opening the PR</text>
+<text x="108" y="720" fill="#9198a1" font-size="12.5">Plan, check results and cost diff attached</text>
+<line x1="340.0" y1="650" x2="340.0" y2="670" stroke="#6e7681" marker-end="url(#a)"/>
+<rect x="90" y="758" width="500" height="64" rx="8" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<text x="108" y="785" fill="#f0f6fc" font-size="15" font-weight="600">PR watcher</text>
+<text x="108" y="806" fill="#9198a1" font-size="12.5">Replies to review comments, fixes small ones</text>
+<line x1="340.0" y1="736" x2="340.0" y2="756" stroke="#6e7681" marker-end="url(#a)"/>
+<rect x="90" y="844" width="500" height="64" rx="8" fill="#0c2d6b33" stroke="#388bfd" stroke-width="2"/>
+<text x="108" y="871" fill="#f0f6fc" font-size="15" font-weight="600">Gate 3: you approve the PR on GitHub</text>
+<text x="108" y="892" fill="#9198a1" font-size="12.5">muKIflow merges when checks are green</text>
+<line x1="340.0" y1="822" x2="340.0" y2="842" stroke="#6e7681" marker-end="url(#a)"/>
+<rect x="90" y="930" width="500" height="64" rx="8" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<text x="108" y="957" fill="#f0f6fc" font-size="15" font-weight="600">Deploy and verify</text>
+<text x="108" y="978" fill="#9198a1" font-size="12.5">Pipeline green, prod waits for you – health check, smoke test</text>
+<line x1="340.0" y1="908" x2="340.0" y2="928" stroke="#6e7681" marker-end="url(#a)"/>
+<rect x="90" y="1016" width="500" height="64" rx="8" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<text x="108" y="1043" fill="#f0f6fc" font-size="15" font-weight="600">Close the loop</text>
+<text x="108" y="1064" fill="#9198a1" font-size="12.5">Ticket comment, memory lessons, DORA metrics</text>
+<line x1="340.0" y1="994" x2="340.0" y2="1014" stroke="#6e7681" marker-end="url(#a)"/>
+<path d="M90,360.0 H60 V274.0 H88" fill="none" stroke="#6e7681" marker-end="url(#a)"/>
+<text x="54" y="321.0" fill="#9198a1" font-size="12" text-anchor="end">changes</text>
+<path d="M590,618.0 H620 V532.0 H592" fill="none" stroke="#6e7681" marker-end="url(#a)"/>
+<text x="626" y="579.0" fill="#9198a1" font-size="12" text-anchor="start">blockers (max 3 fixes)</text>
+<path d="M590,780.0 h22 v20 h-20" fill="none" stroke="#6e7681" marker-end="url(#a)"/>
+<text x="620" y="794.0" fill="#9198a1" font-size="12" text-anchor="start">review fixes</text>
+<rect x="630" y="924" width="250" height="76" rx="8" fill="#2d220a" stroke="#d29922" stroke-width="2"/>
+<text x="646" y="948" fill="#f0f6fc" font-size="15" font-weight="600">Failure triage</text>
+<text x="646" y="968" fill="#9198a1" font-size="12.5">Simple issue: auto-fix run</text>
+<text x="646" y="986" fill="#9198a1" font-size="12.5">Config or big: diagnosis to you</text>
+<line x1="590" y1="962.0" x2="628" y2="962.0" stroke="#6e7681" marker-end="url(#a)"/>
+<text x="610.0" y="956.0" fill="#9198a1" font-size="12" text-anchor="middle">fails</text>
+<path d="M840,924 V546.0 H592" fill="none" stroke="#6e7681" marker-end="url(#a)"/>
+<text x="848" y="728.0" fill="#9198a1" font-size="12" text-anchor="start">auto-fix</text>
+</svg>

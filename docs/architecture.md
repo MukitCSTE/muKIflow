@@ -2,6 +2,7 @@
 
 All diagrams are [Mermaid](https://mermaid.js.org); GitHub renders them directly.
 
+- [0. The whole flow with its loops](#0-the-whole-flow-with-its-loops)
 - [1. System overview](#1-system-overview)
 - [2. How a repo gets connected](#2-how-a-repo-gets-connected-gate-0)
 - [3. How tickets are fetched](#3-how-tickets-are-fetched)
@@ -11,6 +12,49 @@ All diagrams are [Mermaid](https://mermaid.js.org); GitHub renders them directly
 - [7. Ship, verify and failure handling](#7-ship-verify-and-failure-handling)
 - [8. Where files live](#8-where-files-live)
 - [9. What you see (terminal, phone, chat)](#9-what-you-see)
+
+## 0. The whole flow with its loops
+
+```mermaid
+flowchart TD
+  A["Ticket assigned to you<br/>Linear / Jira, label mukiflow - picked up by mukiflow-watch"]
+  B["Triage agent<br/>reads the ticket snapshot and repo memory, writes a one-page brief"]
+  C["Planner + plan reviewer<br/>playbook: steps, roles, skills, risk, rollback - single or parallel"]
+  G1{{"Gate 1: you approve the plan<br/>terminal, mukiflow-approve or ticket comment"}}
+  D["Test agent<br/>failing tests first"]
+  E["Build in isolated worktrees<br/>specialist agents, OS sandbox, guard hooks"]
+  F["Checks + independent reviews<br/>lint, scans, policy, cost diff, then code / security / reliability reviewers"]
+  G2{{"Gate 2: you approve opening the PR<br/>plan, checks and cost diff attached"}}
+  H["PR watcher<br/>answers review comments, fixes small ones"]
+  G3{{"Gate 3: you approve the PR on GitHub"}}
+  I["Merge, pipeline, verify<br/>prod waits for your approval - health check + smoke test"]
+  K["Close the loop<br/>ticket comment, memory lessons, DORA metrics"]
+  X["Failure triage<br/>diagnosis agent: simple / config / big"]
+  Y(["You decide<br/>diagnosis + optional revert PR"])
+  Z(["Escalate to you<br/>after 3 fix rounds"])
+
+  A --> B --> C --> G1
+  G1 -- "changes" --> C
+  G1 -- "approve" --> D --> E --> F
+  F -- "blockers: fix, max 3 rounds" --> E
+  F -- "still failing" --> Z
+  F -- "PASS" --> G2 --> H --> G3
+  H -- "review fixes" --> H
+  G3 --> I
+  I -- "green" --> K
+  I -- "fails" --> X
+  X -- "simple: auto-fix run" --> E
+  X -- "config / big" --> Y
+
+  classDef gate fill:#0f2a4a,stroke:#3b82f6,stroke-width:2px,color:#e5e7eb
+  classDef fail fill:#2a2108,stroke:#f59e0b,stroke-width:2px,color:#e5e7eb
+  classDef human fill:#1f2937,stroke:#9ca3af,color:#e5e7eb
+  class G1,G2,G3 gate
+  class X fail
+  class Y,Z human
+```
+
+Loops: a plan you send back goes to the planner; review blockers go back to the builders (max `MUKI_MAX_FIX` rounds, then you); a failed deploy goes to failure triage - simple issues start a fix run (`MUKI_AUTO_FIX=1`), config or big issues come to you.
 
 ## 1. System overview
 

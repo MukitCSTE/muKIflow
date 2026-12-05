@@ -52,17 +52,7 @@ https://github.com/acme/webapp/pull/42        -> approve on GitHub = GATE 3, the
 
 ## How it works in one picture
 
-```mermaid
-flowchart LR
-  T[Linear / Jira ticket] --> TR[Triage] --> PL[Plan + plan review]
-  PL --> G1{{You: Gate 1}}
-  G1 --> TF[Tests first] --> B[Build in worktree]
-  B --> CK[Checks + independent reviews]
-  CK -->|blockers| B
-  CK --> G2{{You: Gate 2}} --> PR[Pull request]
-  PR --> G3{{You: Gate 3}} --> S[Merge, pipeline, verify]
-  S -->|fails| D[Diagnosis: fix PR or you]
-```
+<p align="center"><img src="assets/workflow.svg" alt="muKIflow workflow: ticket, triage, plan, Gate 1, tests first, build, checks and reviews with a fix loop, Gate 2, PR watcher, Gate 3, deploy and verify with failure triage and auto-fix, close the loop" width="760"></p>
 
 More diagrams - how tickets are fetched, how a repo is connected, the full sequence, the agent sandbox, terminal and phone views: [docs/architecture.md](docs/architecture.md).
 
