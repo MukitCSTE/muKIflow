@@ -135,11 +135,11 @@ One ticket by hand:
 
 ```bash
 cd ~/code/your-repo
-mukiflow-init           # Gate 0: onboarding writes .mukiflow/AGENTS.md, verify.sh, memory - review them once
+mukiflow-init --key JUN # Gate 0: onboarding writes .mukiflow/AGENTS.md, verify.sh, memory - review them once; JUN tickets go to this repo
 mukiflow-run ENG-123
 ```
 
-24/7 auto-pickup: set `LINEAR_API_KEY` and `MUKI_REPOS` in `~/mukiflow/config.env`, then:
+24/7 auto-pickup: set `LINEAR_API_KEY` (or the Jira keys) in `~/mukiflow/config.env`, connect each repo with `mukiflow-init --key JUN`, then:
 
 ```bash
 mukiflow-watch --install    # launchd service; label tickets "mukiflow" to hand them over

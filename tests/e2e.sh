@@ -68,6 +68,12 @@ check "memory outside repo"          test -L .mukiflow/memory
 check "CLAUDE.local.md links rules"  grep -q "@.mukiflow/AGENTS.md" CLAUDE.local.md
 check "repo stays clean in git"      test -z "$(git status --porcelain)"
 check "repo extension dirs"          test -d .mukiflow/extensions/checks.d
+check "init asks for ticket key"     grep -q "mukiflow-init --key" "$W/init.log"
+RREPO="$(cd "$W/repo" && pwd -P)"
+mukiflow-init --no-graphify --key ENG > "$W/init2.log" 2>&1
+check "init --key connects repo"     bash -c "grep -q 'Connected: ENG tickets' '$W/init2.log' && grep -q 'ENG=$RREPO' '$MH/config.env'"
+mukiflow-init --no-graphify --key ENG > "$W/init3.log" 2>&1
+check "init --key is idempotent"     bash -c "grep -q 'Already connected' '$W/init3.log' && [ \$(grep -c 'ENG=$RREPO' '$MH/config.env') = 1 ]"
 check "sandbox on, no escape hatch"  jq -e '.sandbox.enabled and (.sandbox.allowUnsandboxedCommands|not)' .mukiflow/claude-settings.json
 check "sandbox allows registries"    jq -e '.sandbox.network.allowedDomains | index("registry.npmjs.org")' .mukiflow/claude-settings.json
 check "sandbox can write git data"   jq -e --arg g "$(cd "$W/repo/.git" && pwd -P)" '.sandbox.filesystem.allowWrite | index($g)' .mukiflow/claude-settings.json

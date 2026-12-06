@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # mukiflow-init: set up MUKIFLOW in the current git repo, then onboarding (Gate 0).
-# Usage: mukiflow-init [--onboard] [--graphify|--no-graphify]
+# Usage: mukiflow-init [--key JUN] [--onboard] [--graphify|--no-graphify]
+#   --key JUN      connect this repo to a Linear team / Jira project key (adds it to MUKI_REPOS in config.env)
 #   --onboard      re-run the onboarding agent
 #   --graphify     build the Graphify code map now (default: ask when the repo has 150+ files)
 set -euo pipefail
@@ -9,8 +10,11 @@ MUKI_HOME="${MUKI_HOME:-$HOME/mukiflow}"
 . "$MUKI_HOME/lib/common.sh"
 no_api_key
 
-ONBOARD=0; GRAPH=ask
-for a in "$@"; do case "$a" in --onboard) ONBOARD=1 ;; --graphify) GRAPH=yes ;; --no-graphify) GRAPH=no ;; esac; done
+ONBOARD=0; GRAPH=ask; KEY=""
+while [ $# -gt 0 ]; do
+  case "$1" in --onboard) ONBOARD=1 ;; --graphify) GRAPH=yes ;; --no-graphify) GRAPH=no ;; --key) KEY="${2:-}"; shift ;; esac
+  shift
+done
 
 REPO="$(git rev-parse --show-toplevel 2>/dev/null)" || { echo "Run this inside a git repo."; exit 1; }
 NAME="$(basename "$REPO")"
@@ -71,4 +75,18 @@ if command -v graphify >/dev/null 2>&1 && [ ! -d graphify-out ] && [ "$GRAPH" !=
     run_agent graphify "${MUKI_MODEL_BUILD:-sonnet}" 40 "Bash,Read,Write,Glob,Grep" "$REPO" "$RUNS/graphify.json" "/graphify ." ""
     graphify hook install >/dev/null 2>&1 && echo "Graphify git hook installed: the map rebuilds after commits." || true
   fi
+fi
+
+# connect the repo to its ticket key, so mukiflow-watch knows where tickets go
+CFG="$MUKI_HOME/config.env"
+if [ -n "$KEY" ]; then
+  case "$KEY" in *[!A-Za-z0-9_]*) echo "Key must be letters/numbers, like JUN."; exit 1 ;; esac
+  if [ "$(ticket_project_for_repo "$REPO" || true)" = "$KEY" ]; then echo "Already connected: $KEY tickets -> $REPO"
+  else
+    printf '\n# added by mukiflow-init\nMUKI_REPOS="${MUKI_REPOS:+$MUKI_REPOS }%s=%s"\n' "$KEY" "$REPO" >> "$CFG"
+    echo "Connected: $KEY tickets -> $REPO (in $CFG)"
+  fi
+elif ! ticket_project_for_repo "$REPO" >/dev/null 2>&1; then
+  echo
+  echo "Last step: connect this repo to its ticket key, e.g.:  mukiflow-init --key JUN"
 fi

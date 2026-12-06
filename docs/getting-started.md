@@ -42,8 +42,6 @@ MUKI_TICKET_SOURCE="jira"
 JIRA_BASE_URL="https://yourcompany.atlassian.net"
 JIRA_EMAIL="you@company.com"
 JIRA_API_TOKEN="..."
-# which repo a team / project key belongs to
-MUKI_REPOS="ENG=$HOME/code/webapp PAY=$HOME/code/payments"
 # optional: notifications
 SLACK_WEBHOOK_URL="https://hooks.slack.com/..."
 TEAMS_WEBHOOK_URL="https://..."
@@ -55,7 +53,7 @@ What happens, step by step: [diagram](architecture.md#2-how-a-repo-gets-connecte
 
 ```bash
 cd ~/code/webapp
-mukiflow-init
+mukiflow-init --key JUN      # JUN = the Linear team key / Jira project key whose tickets belong to this repo
 ```
 
 An onboarding agent reads the repo and writes three short files. **Read them once and fix anything wrong** - every future agent relies on them:

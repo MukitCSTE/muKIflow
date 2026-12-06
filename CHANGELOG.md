@@ -2,6 +2,7 @@
 
 ## 0.4.0
 
+- `mukiflow-init --key JUN` connects a repo to its ticket key (no hand-editing of `MUKI_REPOS`); the example config no longer maps sample repos.
 - `mukiflow-ticket`: draft a bug / feature / task ticket from a description, with duplicate check against open tickets; the human chooses create new, add to an existing ticket, edit or discard before anything is sent to Linear or Jira. `--list`, `--review`, `--decide` for unattended use.
 - Follow-up ticket drafts: the memory keeper drafts tickets for out-of-scope problems found in a run; they wait for your decision (`MUKI_FOLLOWUP_DRAFTS`).
 - PR titles always carry the ticket key, with a configurable format (`MUKI_PR_TITLE`, e.g. `[{ticket}] {title}`).
