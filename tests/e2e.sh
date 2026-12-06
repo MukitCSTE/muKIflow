@@ -57,11 +57,11 @@ check "unknown option fails"         bash -c "! bash '$ROOT/setup.sh' --nope"
 # ------------------------------------------------------------------ repo + init
 section "mukiflow-connect"
 printf 'linear\nlin_new\n' > "$W/c1"
-MUKI_TTY="$W/c1" mukiflow-connect > "$W/connect1.log" 2>&1
+MUKI_NO_BROWSER=1 MUKI_TTY="$W/c1" mukiflow-connect > "$W/connect1.log" 2>&1
 check "Linear key checked live"      grep -q "Linear connected as Test User" "$W/connect1.log"
 check "key saved, config private"    bash -c "grep -q '^LINEAR_API_KEY=lin_new' '$MH/config.env' && [ \"\$(stat -c %a '$MH/config.env' 2>/dev/null || stat -f %Lp '$MH/config.env')\" = 600 ]"
 printf 'jira\nhttps://acme.atlassian.test\nme@acme.test\njt\n' > "$W/c2"
-MUKI_TTY="$W/c2" mukiflow-connect > "$W/connect2.log" 2>&1
+MUKI_NO_BROWSER=1 MUKI_TTY="$W/c2" mukiflow-connect > "$W/connect2.log" 2>&1
 check "Jira checked live"            grep -q "Jira connected as Jira User" "$W/connect2.log"
 check "re-run replaces, no dupes"    test "$(grep -c '^MUKI_TICKET_SOURCE=.*# mukiflow-connect' "$MH/config.env")" = 1
 sed -i.bak '/# mukiflow-connect$/d' "$MH/config.env" && rm -f "$MH/config.env.bak"

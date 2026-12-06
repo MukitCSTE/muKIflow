@@ -18,6 +18,7 @@ setcfg() {  # setcfg NAME VALUE -> one managed line per name at the end of confi
   printf '%s=%q   # mukiflow-connect\n' "$1" "$2" >> "$tmp"
   cat "$tmp" > "$CFG"; rm -f "$tmp"; chmod 600 "$CFG"
 }
+openurl() { [ "${MUKI_NO_BROWSER:-0}" = 1 ] && return 0; if command -v open >/dev/null 2>&1; then open "$1" >/dev/null 2>&1; elif command -v xdg-open >/dev/null 2>&1; then xdg-open "$1" >/dev/null 2>&1; fi; true; }
 ok() { printf '  \033[32m✓\033[0m %s\n' "$*"; }
 warn() { printf '  \033[33m!\033[0m %s\n' "$*"; }
 
@@ -29,14 +30,16 @@ fi
 
 echo "2/3 GitHub"
 if gh auth status >/dev/null 2>&1; then ok "gh signed in"
-elif [ "$(ask 'Sign in to GitHub now? [Y/n]')" != n ]; then gh auth login <&3 || warn "gh auth login did not finish - run it later"
+elif [ "$(ask 'Sign in to GitHub now? Your browser opens; copy the one-time code shown here. [Y/n]')" != n ]; then
+  gh auth login --web --hostname github.com --git-protocol https <&3 || warn "gh auth login did not finish - run it later"
 fi
 
 echo "3/3 Tickets"
 src="$(ask "Where are your tickets? [linear/jira/skip] (now: $MUKI_TICKET_SOURCE)")"
 case "$src" in
   linear|l)
-    echo "  Create a key: Linear -> Settings -> Security & access -> Personal API keys"
+    echo "  Opening Linear -> Settings -> Security & access in your browser: create a Personal API key, copy it."
+    openurl "https://linear.app/settings/account/security"
     k="$(secret '  Paste the Linear API key:')"
     [ -n "$k" ] || { warn "no key entered - skipped"; exit 0; }
     me="$(LINEAR_API_KEY="$k" linear 'query{viewer{name email}}' | jq -r '.data.viewer.name // empty' 2>/dev/null)"
@@ -44,7 +47,8 @@ case "$src" in
     setcfg MUKI_TICKET_SOURCE linear; setcfg LINEAR_API_KEY "$k"; ok "Linear connected as $me" ;;
   jira|j)
     u="$(ask '  Jira site, e.g. https://yourcompany.atlassian.net:')"; e="$(ask '  Your Atlassian email:')"
-    echo "  Create a token: https://id.atlassian.com/manage-profile/security/api-tokens"
+    echo "  Opening Atlassian API tokens in your browser: create a token, copy it."
+    openurl "https://id.atlassian.com/manage-profile/security/api-tokens"
     k="$(secret '  Paste the Jira API token:')"
     [ -n "$u" ] && [ -n "$e" ] && [ -n "$k" ] || { warn "missing values - skipped"; exit 0; }
     me="$(JIRA_BASE_URL="$u" JIRA_EMAIL="$e" JIRA_API_TOKEN="$k" jira GET /rest/api/2/myself | jq -r '.displayName // empty' 2>/dev/null)"
@@ -53,4 +57,5 @@ case "$src" in
   *) echo "  Skipped. Agents can still read tickets through the Linear / Atlassian MCP; 24/7 pickup needs a key." ;;
 esac
 echo
+echo "MCP sign-in for your own Claude sessions (one time, browser opens): claude -> /mcp -> linear (and atlassian) -> Authenticate"
 echo "Next: cd <your repo> && mukiflow-init --key <TEAM or PROJECT key>"
