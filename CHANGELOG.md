@@ -2,6 +2,7 @@
 
 ## 0.4.0
 
+- `mukiflow-connect`: guided, live-checked setup of Claude login, GitHub and the Linear or Jira key; `setup.sh` runs it and offers to install Claude Code with the official installer if it is missing.
 - `mukiflow-init --key JUN` connects a repo to its ticket key (no hand-editing of `MUKI_REPOS`); the example config no longer maps sample repos.
 - `mukiflow-ticket`: draft a bug / feature / task ticket from a description, with duplicate check against open tickets; the human chooses create new, add to an existing ticket, edit or discard before anything is sent to Linear or Jira. `--list`, `--review`, `--decide` for unattended use.
 - Follow-up ticket drafts: the memory keeper drafts tickets for out-of-scope problems found in a run; they wait for your decision (`MUKI_FOLLOWUP_DRAFTS`).

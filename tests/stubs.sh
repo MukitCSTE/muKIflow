@@ -80,7 +80,7 @@ case "$url" in
   *atlassian.test*)
     case "$method $url" in
       "GET "*/search/jql*) echo "jira-search $url" >> "$NOTIFY_LOG"; cat "$CURL_DIR/jira-search.json" 2>/dev/null || echo '{"issues":[]}' ;;
-      "GET "*/myself) echo '{"accountId":"me-1"}' ;;
+      "GET "*/myself) echo '{"accountId":"me-1","displayName":"Jira User"}' ;;
       "GET "*/transitions) echo '{"transitions":[{"id":"21","name":"Start work","to":{"name":"In Progress"}},{"id":"31","name":"Ready for review","to":{"name":"In Review"}},{"id":"41","name":"To QA","to":{"name":"QA"}}]}' ;;
       "POST "*/transitions) echo "jira-transition $(printf '%s' "$data" | jq -r '.transition.id')" >> "$NOTIFY_LOG" ;;
       "POST "*/rest/api/2/issue) echo "jira-create $(printf '%s' "$data" | jq -r '.fields.summary') type=$(printf '%s' "$data" | jq -r '.fields.issuetype.name')" >> "$NOTIFY_LOG"; echo '{"key":"PAY-77"}' ;;
@@ -94,6 +94,7 @@ case "$url" in
     q="$(printf '%s' "$data" | jq -r .query)"
     case "$q" in
       *"issues(first:100"*) echo '{"data":{"issues":{"nodes":[{"identifier":"ENG-7","title":"Login broken"}]}}}' ;;
+      *"viewer{name"*) echo '{"data":{"viewer":{"name":"Test User","email":"t@t"}}}' ;;
       *"team{states"*) echo '{"data":{"issue":{"id":"uuid-1","state":{"name":"Todo"},"team":{"states":{"nodes":[{"id":"s1","name":"In Progress"},{"id":"s2","name":"In Review"},{"id":"s3","name":"QA"},{"id":"s4","name":"Done"}]}}}}}' ;;
       *issueUpdate*) echo "linear-state $(printf '%s' "$data" | jq -r '.variables.s')" >> "$NOTIFY_LOG"; echo '{"data":{"issueUpdate":{"success":true}}}' ;;
       *"teams(filter"*) echo '{"data":{"teams":{"nodes":[{"id":"team-1"}]}}}' ;;

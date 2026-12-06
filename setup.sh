@@ -51,7 +51,15 @@ have brew || fail "Homebrew is missing. Install it from https://brew.sh and re-r
 for p in git gh jq uv node; do
   if have "$p"; then ok "$p"; else brew install "$p" >/dev/null 2>&1 && ok "$p installed" || warn "$p install failed"; fi
 done
-have claude && ok "claude $(claude --version 2>/dev/null | head -1)" || fail "Claude Code is missing. Install: curl -fsSL https://claude.ai/install.sh | bash   then re-run."
+if ! have claude; then
+  warn "Claude Code is not installed."
+  a=n; [ -t 0 ] && { printf '  Install it now with the official installer (curl -fsSL https://claude.ai/install.sh | bash)? [Y/n] '; read -r a; a="${a:-y}"; }
+  if [ "$a" = y ] || [ "$a" = Y ]; then
+    curl -fsSL https://claude.ai/install.sh | bash && export PATH="$HOME/.local/bin:$PATH"
+  fi
+  have claude || fail "Claude Code is missing. Install: curl -fsSL https://claude.ai/install.sh | bash   (or: brew install --cask claude-code), then re-run."
+fi
+ok "claude $(claude --version 2>/dev/null | head -1)"
 
 # ---------------------------------------------------------------- 3
 step "3/7 Kit -> $MUKI_HOME (your config.env, tools.local.conf, local/ and state/ are kept)"
@@ -158,16 +166,20 @@ else
 fi
 
 # ---------------------------------------------------------------- 7
+if [ -t 0 ] && [ "${MUKI_NO_CONNECT:-0}" != 1 ]; then
+  step "Connect your accounts (Claude, GitHub, Linear or Jira) - checked live"
+  "$MUKI_HOME/bin/mukiflow-connect" || warn "Connect later with: mukiflow-connect"
+fi
 step "7/7 Done"
 cat <<'EOF'
-Finish by hand (needs your logins):
+Next:
   1. source ~/.zshrc
-  2. claude   -> /login   (your Claude subscription account)
-  3. claude   -> /mcp     -> authenticate linear (and any other server you added)
-  4. gh auth status || gh auth login
+  2. mukiflow-connect          (if you skipped it: Claude login, GitHub, Linear or Jira key - checked live)
+  3. claude -> /mcp            (optional: sign in to the Linear / Atlassian MCP for your own Claude sessions)
+  4. cd <repo> && mukiflow-init --key JUN
 
-One ticket by hand:          cd <repo> && mukiflow-init && mukiflow-run ENG-123
-Auto-pickup (24/7):          set LINEAR_API_KEY + MUKI_REPOS in ~/mukiflow/config.env, then mukiflow-watch --install
+One ticket by hand:          cd <repo> && mukiflow-run JUN-123
+Auto-pickup (24/7):          mukiflow-watch --install
 Answer gates:                mukiflow-approve   (or Linear comment "/mukiflow plan y" with MUKI_LINEAR_COMMENTS=1)
 See everything:              mukiflow-status [--live]      Report: mukiflow-report --all
 Stop everything:             mukiflow-stop                 Update the kit: mukiflow-update

@@ -127,8 +127,7 @@ Every agent works to one standard, written as rules you can read and override (`
 git clone https://github.com/MukitCSTE/muKIflow.git ~/src/mukiflow
 bash ~/src/mukiflow/setup.sh --with=devops-tools   # optional groups: azure,jira,orca,slack,ms365,terraform,...
 source ~/.zshrc
-claude    # /login, then /mcp -> authenticate linear
-gh auth login
+mukiflow-connect   # Claude login, GitHub, Linear or Jira key - checked live (setup.sh runs it for you)
 ```
 
 One ticket by hand:
@@ -151,6 +150,7 @@ mukiflow-status --live      # live feed of every agent's tool calls
 
 | Command | Does |
 | --- | --- |
+| `mukiflow-connect` | Guided logins: Claude, GitHub, Linear or Jira key - each checked live before it is saved |
 | `mukiflow-init` | Set up a repo (hidden from git), onboarding (Gate 0), optional Graphify map |
 | `mukiflow-run <ID>` | One ticket end to end, up to the PR |
 | `mukiflow-ship <ID>` | PR watcher, Gate 3, merge, pipeline, health, smoke, diagnosis |

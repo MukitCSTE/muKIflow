@@ -7,7 +7,7 @@ From zero to your first agent-built PR in about 30 minutes. Every step can be un
 | You need | Check |
 | --- | --- |
 | macOS with [Homebrew](https://brew.sh) (Linux works for the pipeline) | `brew --version` |
-| [Claude Code](https://code.claude.com), signed in with your Claude plan (Pro / Max / Team) | `claude --version` |
+| [Claude Code](https://code.claude.com) - `setup.sh` offers to install it with the official installer if missing | `claude --version` |
 | GitHub CLI, signed in | `gh auth status` |
 | `git`, `jq`, `bash` | `jq --version` |
 | Tickets in Linear or Jira | - |
@@ -25,27 +25,21 @@ mukiflow-doctor                                          # tells you what is sti
 
 `setup.sh` copies the kit to `~/mukiflow`, installs the agents and skills into `~/.claude`, the plugins and MCP servers from [`tools.conf`](../tools.conf), and creates a private memory repo at `~/mukiflow-memory`.
 
-## 3. Connect your tools (5 min)
+## 3. Connect your accounts (5 min)
+
+`setup.sh` asks right away; you can also run it any time:
 
 ```bash
-claude                 # /login with your plan, then /mcp -> authenticate linear (or atlassian)
-gh auth login
+mukiflow-connect
 ```
 
-Edit `~/mukiflow/config.env` (it is private, mode 600):
+It checks each login live and only saves what works:
 
-```bash
-# Linear
-LINEAR_API_KEY="lin_api_..."
-# or Jira Cloud
-MUKI_TICKET_SOURCE="jira"
-JIRA_BASE_URL="https://yourcompany.atlassian.net"
-JIRA_EMAIL="you@company.com"
-JIRA_API_TOKEN="..."
-# optional: notifications
-SLACK_WEBHOOK_URL="https://hooks.slack.com/..."
-TEAMS_WEBHOOK_URL="https://..."
-```
+1. **Claude Code** - signs you in with your Claude plan if you are not yet (`claude auth login`).
+2. **GitHub** - runs `gh auth login` if needed.
+3. **Linear or Jira** - you paste a personal API key; muKIflow tests it and saves it to `~/mukiflow/config.env` (private, mode 600).
+
+Why a key and not only the MCP plugin? The Linear MCP and Atlassian plugin work inside Claude sessions, and `setup.sh` installs them for your own use. But the 24/7 parts - checking for new tickets every 5 minutes, moving statuses, reading your `/mukiflow plan y` replies - are plain scripts that use no AI and no tokens, and scripts talk to Linear and Jira through the API. Agents never see the key.
 
 ## 4. Onboard a repo - Gate 0 (5 min)
 
